@@ -166,10 +166,40 @@ public class HeroesActivity extends SDLActivity {
     }
 
     // The update's APK, downloaded by the system's DownloadManager into Downloads (its notification,
-    // once done, installs it).
-    public static boolean h4DownloadApk(String url, String tag) {
+    // once done, installs it). Android 13+ shows that notification only to an app allowed to post
+    // notifications: asked first (the download goes on whatever the answer is).
+    private static String pendingApkUrl, pendingApkTag;
+    private static final int NOTIFICATIONS_REQUEST = 4712;
+
+    public static boolean h4DownloadApk(final String url, final String tag) {
         final HeroesActivity a = self();
         if (a == null) return false;
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                a.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            pendingApkUrl = url;
+            pendingApkTag = tag;
+            a.runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    a.requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},
+                            NOTIFICATIONS_REQUEST);
+                }
+            });
+            return true;
+        }
+        return enqueueApk(a, url, tag);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode != NOTIFICATIONS_REQUEST || pendingApkUrl == null) return;
+        final String url = pendingApkUrl, tag = pendingApkTag;
+        pendingApkUrl = pendingApkTag = null;
+        enqueueApk(this, url, tag);
+    }
+
+    private static boolean enqueueApk(HeroesActivity a, String url, String tag) {
         try {
             android.app.DownloadManager dm = (android.app.DownloadManager) a.getSystemService(DOWNLOAD_SERVICE);
             dm.enqueue(new android.app.DownloadManager.Request(Uri.parse(url))
