@@ -68,9 +68,12 @@ cmake_dep() {  # name srcdir extra-args...
 }
 
 say "SDL3 $SDL_V"
+SDL_SWITCH_TOUCH_PATCH="$ROOT/platforms/switch/sdl-touch.patch"
+SDL_SWITCH_TOUCH_STAMP="$PREFIX/share/sdl-touch.patch"
 SDL_SWITCH2_PATCH="$ROOT/platforms/switch/sdl-switch2-display.patch"
 SDL_SWITCH2_STAMP="$PREFIX/share/sdl-switch2-display.patch"
 if ! done_or_force "$PREFIX/lib/cmake/SDL3/SDL3Config.cmake" ||
+   { [[ $TARGET == switch* ]] && ! cmp -s "$SDL_SWITCH_TOUCH_PATCH" "$SDL_SWITCH_TOUCH_STAMP"; } ||
    { [[ $TARGET == switch2 ]] && ! cmp -s "$SDL_SWITCH2_PATCH" "$SDL_SWITCH2_STAMP"; }; then
   SDL_SRC="$SRC/SDL3-$SDL_V"
   if [[ $TARGET == switch* ]]; then
@@ -83,13 +86,15 @@ if ! done_or_force "$PREFIX/lib/cmake/SDL3/SDL3Config.cmake" ||
     curl -fsSL -o "$SRC/SDL3-$SDL_V.tar.gz" \
       "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_V/SDL3-$SDL_V.tar.gz"
     tar -xzf "$SRC/SDL3-$SDL_V.tar.gz" -C "$SRC" && rm "$SRC/SDL3-$SDL_V.tar.gz"; }
-  if [[ $TARGET == switch2 ]]; then
-    SDL_SWITCH2_SRC="$MOBILE_CACHE/sdl-source"
-    mkdir -p "$SDL_SWITCH2_SRC"
-    cp -R "$SDL_SRC/." "$SDL_SWITCH2_SRC/"
-    SDL_SRC="$SDL_SWITCH2_SRC"
-    cp "$SDL_SWITCH2_PATCH" "$SDL_SRC/rehomm4-switch2-display.patch"
-    patch -s -p1 -d "$SDL_SRC" < "$SDL_SRC/rehomm4-switch2-display.patch"
+  if [[ $TARGET == switch* ]]; then
+    SDL_SWITCH_SRC="$MOBILE_CACHE/sdl-source"
+    mkdir -p "$SDL_SWITCH_SRC"
+    cp -R "$SDL_SRC/." "$SDL_SWITCH_SRC/"
+    SDL_SRC="$SDL_SWITCH_SRC"
+    patch -s -p1 -d "$SDL_SRC" < "$SDL_SWITCH_TOUCH_PATCH"
+    if [[ $TARGET == switch2 ]]; then
+      patch -s -p1 -d "$SDL_SRC" < "$SDL_SWITCH2_PATCH"
+    fi
   fi
   # iOS: static (an app's frameworks need their own bundle); Android: libSDL3.so, which SDLActivity loads.
   if [[ $TARGET == ios || $TARGET == macos-* || $TARGET == switch* ]]; then sdl_shared=(-DSDL_SHARED=OFF -DSDL_STATIC=ON)
@@ -108,8 +113,11 @@ if ! done_or_force "$PREFIX/lib/cmake/SDL3/SDL3Config.cmake" ||
     fi
     cmake_dep sdl3 "$SDL_SRC" "${sdl_shared[@]}" -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF \
     -DSDL_TEST_LIBRARY=OFF )
+  if [[ $TARGET == switch* ]]; then
+    cp "$SDL_SWITCH_TOUCH_PATCH" "$SDL_SWITCH_TOUCH_STAMP"
+  fi
   if [[ $TARGET == switch2 ]]; then
-    cp "$SDL_SRC/rehomm4-switch2-display.patch" "$SDL_SWITCH2_STAMP"
+    cp "$SDL_SWITCH2_PATCH" "$SDL_SWITCH2_STAMP"
   fi
 fi
 echo "sdl3: ok"

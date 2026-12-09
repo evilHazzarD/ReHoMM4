@@ -2,6 +2,14 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.5.7
+
+The battle field fits the screen, and the Switch keeps one layout in the dock and in the hands.
+
+- **Battle field.** On phones, tablets and the Switch the 800x600 and 1024x768 layouts showed a battle field made for 1280x1024: the armies lay partly out of view. The game picks the field's size by the exact size of the screen, and a screen shaped like the display is neither of the two, so it took the largest. The field now follows the chosen layout and fits the window.
+- **Switch: dock and hands.** The layout no longer changes when the console is docked or taken out; the one you chose in Options is used in both (until you choose, 800x600 in the hands and 1024x768 on the TV, as before). Changing the layout with the adventure map open also lays its frame out again: it stayed at the old size and the map was cut off.
+- **Switch: Joy-Cons and touch screen** (issue #27). Pressing A twice is now a double click, which opens a town or a hero's window. The touch screen reported a finger only when the number of fingers grew, so taps were lost; it now reports every new finger. Neither fix has been tried on a console, only built.
+
 ## 0.5.6
 
 Fixes for the Switch and Switch 2 apps.

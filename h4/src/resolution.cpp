@@ -92,6 +92,7 @@ void f_008D0C70_lifted(::recomp::Ctx& c);
 void f_00720530_lifted(::recomp::Ctx& c);
 void f_0071E6D0_lifted(::recomp::Ctx& c);
 void f_0063B840_lifted(::recomp::Ctx& c);
+void f_00584260_lifted(::recomp::Ctx& c);
 
 namespace {
 
@@ -1922,8 +1923,8 @@ bool SwitchHandheld();  // main.cpp
 }
 namespace recomp::gen {
 namespace {
-// The Switch put in its dock or taken out (checked about once a second): the layout kept for that
-// mode (or its default: 800x600 in the hands, 1024x768 on the TV), set as the Options dialog sets it.
+// The Switch put in its dock or taken out (checked about once a second): noted in the log only; the
+// layout is the saved one in both modes.
 void FollowDock(::recomp::Ctx& c) {
   static int last = -1;
   static uint64_t next = 0;
@@ -1938,29 +1939,9 @@ void FollowDock(::recomp::Ctx& c) {
     return;
   }
   last = handheld;
-  const int w = h4::UseLayoutFile(handheld ? "layout_handheld" : "layout_docked", handheld ? 800 : 1024);
-  WarnF("h4: the Switch %s: layout %d\n", handheld ? "in the hands" : "in its dock", w);
-  if (w == kLayoutW || !TheScreen().wide) return;
-  const uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx;
-  CallGuest(c, 0x8D3750, {uint32_t(w), uint32_t(w == 800 ? 600 : w == 1024 ? 768 : 1024), 1, 1});
-  // The main menu open meanwhile picks its art and places its buttons by the width it was built
-  // for (main_menu::layout, 0x76D9B0): laid out again for the new one (else it stays 800 or 1024
-  // wide, cut or small on black).
-  if (const uint32_t top = Rd32(kTopWindow)) {
-    std::vector<uint32_t> menus;
-    ForChildren(top, [&](uint32_t m) {
-      if (Rd32(m) == kMainMenuVtable) menus.push_back(m);
-    });
-    for (const uint32_t m : menus) {
-      c.ecx = m;
-      CallGuest(c, 0x76D9B0, {uint32_t(kLayoutW)});
-      const Rect r = RectOf(m);
-      InvalidateWhole(c, m, r.r - r.l, r.b - r.t);
-    }
-  }
-  c.eax = eax;
-  c.ecx = ecx;
-  c.edx = edx;
+  // The layout stays the saved one (the Options dialog's choice) in both modes: only the mode is
+  // noted. (Laying out again for a mode's own layout left the adventure map cut off.)
+  WarnF("h4: the Switch %s: layout stays %d\n", handheld ? "in the hands" : "in its dock", kLayoutW);
 }
 }  // namespace
 #endif
@@ -2150,6 +2131,15 @@ void f_0063B840(::recomp::Ctx& c) {
   Wr32(out, g_options_dialog || !s.wide ? uint32_t(kLayoutW) : 1024);
 }
 
+// The battlefield's size class (0x584260(const SIZE* screen), cdecl): 0 for exactly 800x600, 1 for
+// exactly 1024x768, else 2 (the 1180x1024 field, table 0xAA1348). A wide screen (1194x834, the
+// display's shape) is neither, so the 1024 and 800 layouts got the 1280 field: larger than their
+// window, the armies partly out of view. The layout's own class instead.
+void f_00584260(::recomp::Ctx& c) {
+  f_00584260_lifted(c);
+  if (TheScreen().w) c.eax = uint32_t(kLayoutW == 800 ? 0 : kLayoutW == 1024 ? 1 : 2);
+}
+
 void f_008D3750(::recomp::Ctx& c) {
   const uint32_t args = c.esp + 4;  // width, height, repaint, full_screen
   const Screen& s = TheScreen();
@@ -2186,7 +2176,22 @@ void f_008D3750(::recomp::Ctx& c) {
     Wr32(args, uint32_t(s.w));
     Wr32(args + 4, uint32_t(s.h));
   }
+  const int layout_before = kLayoutW;
   f_008D3750_lifted(c);
+  // A layout change with the adventure map open (the Switch taken out of or put in its dock): the
+  // game does not lay its frame out again for the new layout (it stayed 1024 wide in the 800 one,
+  // never widened, the map cut off): adventure_frame::layout(width), as the window's resize does.
+  if (kLayoutW != layout_before && s.w) {
+    if (const uint32_t top = Rd32(kTopWindow))
+      if (const uint32_t frame = AdventureFrame(top)) {
+        const uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx;
+        c.ecx = frame;
+        CallGuest(c, 0x4ACBB0, {uint32_t(kLayoutW)});
+        c.eax = eax;
+        c.ecx = ecx;
+        c.edx = edx;
+      }
+  }
   // Applying the options sets the mode again: the new surfaces are blank,
   // and the game repaints only what changes next (the main menu stayed
   // black but under the cursor).

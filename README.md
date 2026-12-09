@@ -454,8 +454,8 @@ stick scrolls the map, the other buttons are the game's shortcuts (**X** spell, 
 The game has three layouts of its screens: **800x600**, **1024x768** and **1280x1024** (smaller
 layouts have bigger buttons and letters). Each is widened to the screen's shape: the adventure map
 fills the sides. Choose one in the game: **Options** (the main menu's or the adventure map's) →
-the resolution buttons; it changes at once and is remembered (on the Switch, apart for in the
-hands and on the TV, and the layout follows the dock as it changes). Until one is chosen:
+the resolution buttons; it changes at once and is remembered (on the Switch too: the layout does not
+change when the console is docked or taken out). Until one is chosen:
 
 | Device | Layout |
 |---|---|

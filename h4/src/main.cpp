@@ -432,16 +432,15 @@ std::string MobileSetup() {
 #endif
   // The layout when none is chosen: 1024x768 on phones and tablets (in their browsers too),
   // 1280x1024 on desktops whose screen has the pixels for it (else 1024x768); the Switch 800x600
-  // in the hands and 1024x768 on the TV, each kept apart.
+  // in the hands and 1024x768 on the TV (one saved choice for both).
 #if defined(__ANDROID__)
   h4::LoadLayout(data, "1024");
 #elif defined(__APPLE__) && TARGET_OS_IOS
   h4::LoadLayout(data, "1024");
 #elif defined(H4_SWITCH_APP)
-  if (h4::SwitchHandheld())
-    h4::LoadLayout(data, "800", "layout_handheld");
-  else
-    h4::LoadLayout(data, "1024", "layout_docked");
+  // (one saved choice for both modes: the layout does not change when the console is docked or
+  // taken out, only the default differs)
+  h4::LoadLayout(data, h4::SwitchHandheld() ? "800" : "1024");
 #elif defined(H4_WEB_APP)
   {
     const int kind = MAIN_THREAD_EM_ASM_INT({
