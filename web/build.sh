@@ -66,13 +66,18 @@ web_emsdk
 # the browser's changes on top. The copy is made again every time: the patch is what is kept.
 mkdir -p "$WEB_CACHE"
 rsync -a --delete --exclude out --exclude .git "$X/" "$BASE/"
-if [[ -d "$XR" ]]; then
+# A fingerprint of the copy as this script left it: a copy still matching it holds no edits of yours
+# (only an older x86recomp or patch than the current ones: made again, silently); one that does not
+# is checked against the patch, as before.
+xr_print() { (cd "$XR" && find . -path ./out -prune -o -type f -print0 | sort -z | xargs -0 shasum | shasum | cut -c1-40); }
+if [[ -d "$XR" && "$(cat "$WEB_CACHE/.xr-print" 2>/dev/null)" != "$(xr_print)" ]]; then
   python3 -I "$WEB/tools/save_patch.py" "$BASE" "$XR" "$WEB_CACHE/.staged.patch" >/dev/null
   cmp -s "$WEB_CACHE/.staged.patch" "$PATCH" ||
     die "$XR has changes that are not in $PATCH: keep them (web/build.sh --save-patch) or remove that folder"
 fi
 rsync -a --delete "$BASE/" "$XR/"
 patch -s -p1 -d "$XR" < "$PATCH" || die "$PATCH does not apply to third_party/x86recomp"
+xr_print > "$WEB_CACHE/.xr-print"
 
 # What the module carries in its file system (nothing of its own now: the settings draw themselves,
 # h4/src/app_ui; the side panels are fetched, below).
