@@ -36,6 +36,10 @@ reHoMM4-*windows-x86_64.zip:wings/*  # the Windows zip is flat from 0.5 on (unpa
 reHoMM4-*windows-x86_64.zip:ReHoMM4.exe  # as the ReHoMM4/ReHoMM4.exe line above, the flat zip from 0.5 on
 reHoMM4-*windows-x86_64.zip:SDL3.dll  # as the ReHoMM4/SDL3.dll line above, the flat zip from 0.5 on
 reHoMM4-*windows-x86_64.zip:libwinpthread-1.dll  # as the ReHoMM4/libwinpthread-1.dll line above, the flat zip from 0.5 on
+reHoMM4-*windows-arm64.zip:wings/*  # the Windows on ARM zip (from 0.5.7), as the flat windows-x86_64 one: the same collages
+reHoMM4-*windows-arm64.zip:ReHoMM4.exe  # the Windows on ARM app itself, as the windows-x86_64 one
+reHoMM4-*windows-arm64.zip:SDL3.dll  # as the windows-x86_64 SDL3.dll line
+reHoMM4-*windows-arm64.zip:libwinpthread-1.dll  # llvm-mingw's threads library (MinGW-w64's winpthreads, its license in THIRD_PARTY_NOTICES.txt)
 h4/fonts/*.ttf  # Noto Sans fonts for the app's own text (SIL OFL 1.1, h4/fonts/OFL.txt), not game data
 rehomm4-web/wings/*  # the GitHub Pages site (web-pages workflow): the same combat-wing collages
 rehomm4-web/heroes4.wasm  # the GitHub Pages site: the game-code-free runtime, SDL3 and ffmpeg in one module

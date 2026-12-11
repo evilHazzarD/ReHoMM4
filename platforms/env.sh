@@ -1,13 +1,13 @@
 #!/bin/bash
-# Sourced by the platform scripts: `source platforms/env.sh <ios|android|linux-x86_64|linux-arm64|windows-x86_64>`
+# Sourced by the platform scripts: `source platforms/env.sh <ios|android|linux-x86_64|linux-arm64|windows-x86_64|windows-arm64>`
 # (linux-x86_64, also called linux: x86-64, the Steam Deck; linux-arm64: 64-bit ARM; both cross-built against platforms/linux/sysroot.py's
 # Debian sysroot). Sets TARGET, MOBILE_CACHE,
 # PREFIX (the cross-built libraries), JOBS, CMAKE_TARGET_ARGS (toolchain flags for any CMake project)
 # and FFMPEG_TARGET_ARGS (ffmpeg's configure).
 TARGET="${1:-}"
 [[ $TARGET == linux ]] && TARGET=linux-x86_64  # its old name
-case "$TARGET" in ios|android|linux-x86_64|linux-arm64|windows-x86_64|macos-arm64|macos-x86_64|switch|switch2) ;;
-  *) echo "usage: $0 ios|android|linux-x86_64|linux-arm64|windows-x86_64|macos-arm64|macos-x86_64|switch|switch2" >&2; exit 2 ;; esac
+case "$TARGET" in ios|android|linux-x86_64|linux-arm64|windows-x86_64|windows-arm64|macos-arm64|macos-x86_64|switch|switch2) ;;
+  *) echo "usage: $0 ios|android|linux-x86_64|linux-arm64|windows-x86_64|windows-arm64|macos-arm64|macos-x86_64|switch|switch2" >&2; exit 2 ;; esac
 ROOT="${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 # Homebrew first: an older cmake (MacPorts) cannot read the x86recomp presets.
 [[ -x /opt/homebrew/bin/brew ]] && eval "$(/opt/homebrew/bin/brew shellenv)"
@@ -101,16 +101,32 @@ elif [[ $TARGET == linux* ]]; then
     --extra-cflags="-march=$H4_LINUX_MARCH" --host-cc=/usr/bin/clang)
 elif [[ $TARGET == windows-x86_64 ]]; then
   # Portable 64-bit Windows build, cross-compiled with Homebrew's mingw-w64.
-  export H4_WINDOWS_TRIPLE=x86_64-w64-mingw32
+  export H4_WINDOWS_TRIPLE=x86_64-w64-mingw32 H4_WINDOWS_ARCH=x86_64
   MINGW="${H4_WINDOWS_MINGW:-$H4_WINDOWS_TRIPLE}"
   command -v "$MINGW-gcc" >/dev/null ||
     { echo "no $MINGW-gcc (brew install mingw-w64)" >&2; exit 2; }
+  export H4_WINDOWS_CC="$MINGW-gcc" H4_WINDOWS_CXX="$MINGW-g++" H4_WINDOWS_RC="$MINGW-windres"
   CMAKE_TARGET_ARGS=(-DCMAKE_TOOLCHAIN_FILE="$ROOT/platforms/windows/toolchain.cmake"
     -DCMAKE_PREFIX_PATH="$PREFIX")
   FFMPEG_TARGET_ARGS=(--enable-cross-compile --target-os=mingw32 --arch=x86_64
     --cross-prefix="$MINGW-" --cc="$MINGW-gcc" --cxx="$MINGW-g++"
     --nm="$MINGW-nm" --ar="$MINGW-ar" --ranlib="$MINGW-ranlib" --strip="$MINGW-strip"
     --disable-x86asm --extra-cflags="-march=x86-64-v3")
+elif [[ $TARGET == windows-arm64 ]]; then
+  # Windows on ARM (Snapdragon laptops), cross-compiled with llvm-mingw (github.com/mstorsjo/llvm-mingw,
+  # its macOS build unpacked in .cache/toolchains, or H4_LLVM_MINGW): Homebrew's mingw-w64 has no arm64.
+  H4_LLVM_MINGW="${H4_LLVM_MINGW:-$(ls -d "$ROOT"/.cache/toolchains/llvm-mingw-*-ucrt-macos-universal 2>/dev/null | sort | tail -1)}"
+  [[ -x "$H4_LLVM_MINGW/bin/aarch64-w64-mingw32-clang" ]] ||
+    { echo "no llvm-mingw (unpack its *-ucrt-macos-universal release into .cache/toolchains, or set H4_LLVM_MINGW)" >&2; exit 2; }
+  export PATH="$H4_LLVM_MINGW/bin:$PATH" H4_LLVM_MINGW
+  export H4_WINDOWS_TRIPLE=aarch64-w64-mingw32 H4_WINDOWS_ARCH=aarch64
+  MINGW=aarch64-w64-mingw32
+  export H4_WINDOWS_CC="$MINGW-clang" H4_WINDOWS_CXX="$MINGW-clang++" H4_WINDOWS_RC="$MINGW-windres"
+  CMAKE_TARGET_ARGS=(-DCMAKE_TOOLCHAIN_FILE="$ROOT/platforms/windows/toolchain.cmake"
+    -DCMAKE_PREFIX_PATH="$PREFIX")
+  FFMPEG_TARGET_ARGS=(--enable-cross-compile --target-os=mingw32 --arch=aarch64
+    --cross-prefix="$MINGW-" --cc="$MINGW-clang" --cxx="$MINGW-clang++"
+    --nm="llvm-nm" --ar="llvm-ar" --ranlib="llvm-ranlib" --strip="llvm-strip")
 else
   if [[ -z "${ANDROID_NDK:-}" ]]; then
     ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"

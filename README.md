@@ -95,7 +95,7 @@ below is the release's number (for example `0.3`; releases before 0.3 named them
 | Mac | `reHoMM4-v<version>-macos-arm64.dmg` (Apple chip, M1 or newer) or `reHoMM4-v<version>-macos-x86_64.dmg` (Intel) |
 | iPhone, iPad | `reHoMM4-v<version>-ios.ipa` |
 | Android | `reHoMM4-v<version>-android_arm64.apk` |
-| Windows PC | `reHoMM4-v<version>-windows-x86_64.zip` (from 0.4.1) |
+| Windows PC | `reHoMM4-v<version>-windows-x86_64.zip` (from 0.4.1); `reHoMM4-v<version>-windows-arm64.zip` for Windows on ARM (Snapdragon and other ARM laptops, from 0.5.7) |
 | Linux PC, Steam Deck | `reHoMM4-v<version>-linux-x86_64.tar.gz` (x86-64), `reHoMM4-v<version>-linux-arm64.tar.gz` (64-bit ARM) |
 | Nintendo Switch | `reHoMM4-v<version>-switch.nro` |
 | Nintendo Switch 2 | `reHoMM4-v<version>-switch2.nro` (from 0.4; not the Switch one) |
@@ -202,7 +202,8 @@ and sticks run 32-bit Android and cannot install it.
 ### Windows
 
 A 64-bit PC with Windows 10 or 11 and graphics drivers with Vulkan (the current NVIDIA, AMD and Intel
-drivers have it).
+drivers have it). On a Windows on ARM laptop (Snapdragon and the like) take the `windows-arm64` archive
+instead of `windows-x86_64`; the steps are the same.
 
 1. Open the folder of your installed GOG copy — the one containing `heroes4.exe`, `Data` and `maps`
    (for example `C:\GOG Games\Heroes of Might and Magic IV`). Unpack
@@ -592,6 +593,7 @@ game and prepares its code, then for each platform `platforms/deps.sh <platform>
 | `platforms/build.sh linux` | `HeroesIV-linux-x86_64.tar.gz` |
 | `platforms/build.sh linux-arm64` | `HeroesIV-linux-arm64.tar.gz` (64-bit ARM) |
 | `platforms/build.sh windows-x86_64` | `HeroesIV-windows-x86_64.zip` (MinGW-w64) |
+| `platforms/build.sh windows-arm64` | `HeroesIV-windows-arm64.zip` (llvm-mingw, unpacked in `.cache/toolchains` or `H4_LLVM_MINGW`) |
 | `platforms/build.sh macos-arm64` | `ReHoMM4.app` and `HeroesIV-macos-arm64.dmg` |
 | `platforms/build.sh macos-x86_64` | `ReHoMM4.app` and `HeroesIV-macos-x86_64.dmg` (Intel) |
 | `platforms/build.sh switch` | `ReHoMM4.nro` |

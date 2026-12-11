@@ -12,11 +12,19 @@ cp "$B/heroes4.exe" "$D/ReHoMM4.exe"
 SDL_DLL="$(find "$PREFIX" -maxdepth 3 -iname 'SDL3.dll' -type f -print -quit)"
 [[ -n "$SDL_DLL" ]] || { echo "no SDL3.dll in $PREFIX" >&2; exit 1; }
 cp "$SDL_DLL" "$D/SDL3.dll"
-# Homebrew/MinGW links this threading runtime dynamically; Windows does not
-# provide it, so it must travel beside the executable.
-WINPTHREAD="$(x86_64-w64-mingw32-g++ -print-sysroot)/x86_64-w64-mingw32/bin/libwinpthread-1.dll"
-[[ -f "$WINPTHREAD" ]] || { echo "no libwinpthread-1.dll in the MinGW toolchain" >&2; exit 1; }
-cp "$WINPTHREAD" "$D/libwinpthread-1.dll"
+if [[ $TARGET == windows-arm64 ]]; then
+  # llvm-mingw's runtime DLLs the exe imports (winpthread, libc++, libunwind), from its own folder.
+  for dll in $(llvm-objdump -p "$D/ReHoMM4.exe" | awk '/DLL Name:/ {print $3}'); do
+    f="$H4_LLVM_MINGW/aarch64-w64-mingw32/bin/$dll"
+    [[ -f "$f" ]] && cp "$f" "$D/$dll"
+  done
+else
+  # Homebrew/MinGW links this threading runtime dynamically; Windows does not
+  # provide it, so it must travel beside the executable.
+  WINPTHREAD="$(x86_64-w64-mingw32-g++ -print-sysroot)/x86_64-w64-mingw32/bin/libwinpthread-1.dll"
+  [[ -f "$WINPTHREAD" ]] || { echo "no libwinpthread-1.dll in the MinGW toolchain" >&2; exit 1; }
+  cp "$WINPTHREAD" "$D/libwinpthread-1.dll"
+fi
 cp "$MOBILE_CACHE/res/THIRD_PARTY_NOTICES.txt" "$D/THIRD_PARTY_NOTICES.txt"
 # As the Linux app: the side panels and the translations built in.
 [[ -d "$MOBILE_CACHE/res/wings" ]] && cp -R "$MOBILE_CACHE/res/wings" "$D/wings"
@@ -30,5 +38,5 @@ heroes4.exe, then start ReHoMM4.exe. It does not replace the game files. Saves a
 The older preview location %LOCALAPPDATA%\\ReHoMM4\\game also still works.
 TXT
 # Keep the archive flat: extract it directly into a GOG game's directory.
-(cd "$D" && zip -qry "$OUT/HeroesIV-windows-x86_64.zip" .)
-echo "$TARGET: $OUT/HeroesIV-windows-x86_64.zip ($(du -sh "$OUT/HeroesIV-windows-x86_64.zip" | cut -f1))"
+(cd "$D" && zip -qry "$OUT/HeroesIV-$TARGET.zip" .)
+echo "$TARGET: $OUT/HeroesIV-$TARGET.zip ($(du -sh "$OUT/HeroesIV-$TARGET.zip" | cut -f1))"

@@ -73,6 +73,13 @@ def table(target):
     if target in ('android', 'linux', 'windows'):  # built into librecomp_innoextract (platforms/deps.sh)
         t.append(('bzip2 (used by innoextract) - bzip2 license', lambda l: l == 'librecomp_innoextract.a',
                   glob.glob(os.path.join(SRC, 'bzip2-*', 'LICENSE'))[:1], ''))
+    if target == 'windows':
+        # libwinpthread-1.dll, shipped beside the exe (platforms/windows/package.sh)
+        t.append(('winpthreads (libwinpthread-1.dll) - MIT', lambda l: l == 'libwinpthread-1.dll',
+                  [os.path.join(LIC, 'winpthreads-MIT.txt')], ''))
+        t.append(('LLVM libc++, libunwind, compiler-rt (inside the exe) - Apache-2.0 WITH LLVM-exception',
+                  lambda l: l == 'libc++.a',
+                  [os.path.join(LIC, 'LLVM-Apache-2.0-with-LLVM-exception.txt')], ''))
     if target == 'android':
         t.append(('LLVM libc++ (libc++_shared.so) - Apache-2.0 WITH LLVM-exception', lambda l: l == 'libc++_shared.so',
                   [os.path.join(LIC, 'LLVM-Apache-2.0-with-LLVM-exception.txt')], ''))
@@ -129,6 +136,10 @@ def linked(target, build):
         libs -= {'-lz', '-lbz2'}  # the system's
     if target == 'android':
         libs.add('libc++_shared.so')  # shipped beside libmain.so (platforms/android/package.sh)
+    if target == 'windows':
+        libs.add('libwinpthread-1.dll')  # shipped beside the exe (platforms/windows/package.sh)
+        if os.environ.get('H4_WINDOWS_ARCH') == 'aarch64':
+            libs.add('libc++.a')  # llvm-mingw links its C++ runtime in (-static-libstdc++)
     return libs
 
 

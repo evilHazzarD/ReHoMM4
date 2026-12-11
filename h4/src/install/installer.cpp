@@ -8,6 +8,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+
+#include <cstdlib>
 #if defined(_WIN32)
 #ifndef O_CLOEXEC
 #define O_CLOEXEC 0

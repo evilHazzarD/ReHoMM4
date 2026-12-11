@@ -358,6 +358,8 @@ const std::string kSuffix = "-macos-x86_64.dmg";
 const std::string kSuffix = "-ios.ipa";
 #elif defined(__ANDROID__)
 const std::string kSuffix = "-android_arm64.apk";
+#elif defined(H4_WINDOWS_APP) && defined(__aarch64__)
+const std::string kSuffix = "-windows-arm64.zip";
 #elif defined(H4_WINDOWS_APP)
 const std::string kSuffix = "-windows-x86_64.zip";
 #elif defined(__aarch64__)

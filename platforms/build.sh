@@ -9,6 +9,7 @@
 #                                       (Steam Deck; `linux` is the same)
 #   platforms/build.sh linux-arm64     ->  .cache/outputs/linux-arm64/dist/HeroesIV-linux-arm64.tar.gz
 #   platforms/build.sh windows-x86_64  ->  .cache/outputs/windows-x86_64/dist/HeroesIV-windows-x86_64.zip
+#   platforms/build.sh windows-arm64   ->  .cache/outputs/windows-arm64/dist/HeroesIV-windows-arm64.zip (llvm-mingw)
 #   platforms/build.sh switch          ->  .cache/outputs/switch/dist/ReHoMM4.nro (Switch homebrew)
 #   platforms/build.sh switch2         ->  .cache/outputs/switch2/dist/ReHoMM4.nro (requires ounce-devkit)
 #   platforms/build.sh macos-arm64     ->  .cache/outputs/macos-arm64/dist/ReHoMM4.app (+ HeroesIV-macos-arm64.dmg)

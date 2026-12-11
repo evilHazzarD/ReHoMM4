@@ -9,6 +9,7 @@
 #   platforms/deps.sh linux      x86-64 (Steam Deck), glibc 2.36+, cross-built against a Debian sysroot
 #   platforms/deps.sh linux-arm64  the same for 64-bit ARM
 #   platforms/deps.sh windows-x86_64  64-bit Windows, cross-built with Homebrew mingw-w64
+#   platforms/deps.sh windows-arm64   Windows on ARM, cross-built with llvm-mingw (platforms/env.sh)
 #   platforms/deps.sh macos-arm64    the Mac app, Apple Silicon, macOS 13+
 #   platforms/deps.sh macos-x86_64   the Mac app, Intel, macOS 13+
 #   platforms/deps.sh switch     Nintendo Switch homebrew (devkitPro's SDL3 branch, no SDL_GPU)
