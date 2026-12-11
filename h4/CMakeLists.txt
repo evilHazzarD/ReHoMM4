@@ -120,6 +120,15 @@ if(TARGET h4_lifted)
     target_compile_definitions(h4 PRIVATE H4_DESKTOP_APP=1 H4_WINDOWS_APP=1)
     target_link_libraries(h4 PRIVATE ${H4_INNOEXTRACT} ${H4_LZMA} ${H4_ZLIB} winhttp shell32 ole32 uuid)
     target_link_options(h4 PRIVATE -static-libstdc++ -static-libgcc)
+    # llvm-mingw (windows-arm64): lld's COFF linker has no --no-as-needed, which the runtime asks of
+    # its users for shared HLE libraries (a PE links nothing it does not use; these are static here).
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+      get_target_property(_rt_opts recomp_runtime INTERFACE_LINK_OPTIONS)
+      if(_rt_opts)
+        list(REMOVE_ITEM _rt_opts "LINKER:--no-as-needed")
+        set_target_properties(recomp_runtime PROPERTIES INTERFACE_LINK_OPTIONS "${_rt_opts}")
+      endif()
+    endif()
   elseif(ANDROID)
     # SDLActivity loads libmain.so and calls its SDL_main (SDL_main.h).
     add_library(h4 SHARED ${_h4_sources} src/install/platform_android.cpp src/menu_button_android.cpp

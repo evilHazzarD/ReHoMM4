@@ -1,15 +1,3 @@
---- a/CMakeLists.txt
-+++ b/CMakeLists.txt
-@@ -142,7 +142,8 @@
- endif()
- # Nothing in a game refers to an HLE module's symbols: keep the linker
- # from dropping them where it links --as-needed (ld64 keeps every dylib).
--if(NOT APPLE)
-+# (lld's COFF linker, llvm-mingw's, has no such option: a PE links no shared object it does not use)
-+if(NOT APPLE AND NOT (WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang"))
-   target_link_options(recomp_runtime INTERFACE "LINKER:--no-as-needed")
- endif()
- 
 --- a/src/runtime/platform.cpp
 +++ b/src/runtime/platform.cpp
 @@ -134,8 +134,13 @@
@@ -56,15 +44,14 @@
  #elif defined(__ANDROID__)
 --- a/src/runtime/process.cpp
 +++ b/src/runtime/process.cpp
-@@ -4,9 +4,9 @@
- #if defined(_WIN32)
- #include <windows.h>
- #include <direct.h>
--#else
--#include <pthread.h>
+@@ -16,6 +16,10 @@
  #endif
-+// (Windows too: MinGW's winpthreads; libc++'s <thread> does not bring it in, as libstdc++'s does)
+ 
+ #include <thread>
++#if defined(_WIN32)
++// MinGW's winpthreads (libc++'s <thread>, llvm-mingw's, does not bring it in, as libstdc++'s does)
 +#include <pthread.h>
- #if !defined(__SWITCH__)
- #include <sys/mman.h>
- #endif
++#endif
+ #include <algorithm>
+ #include <cctype>
+ #include <cstdio>
