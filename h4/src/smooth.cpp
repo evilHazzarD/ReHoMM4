@@ -40,8 +40,9 @@
 // Flying creatures (t_play_combat_flight, timer vtable 0x98E98C at +8, tick
 // 0x7DD8D0): each tick adds, per axis, sign (+0x5C..) x accumulated rate
 // (+0x50.. into +0x90.., per +0x9C) towards the target (+0x68, x y z), and
-// puts the shadow (+0x8C) under the creature. Drawn ahead the same way,
-// never past the target, while cruising (not taking off or landing).
+// puts the shadow (+0x8C) under the creature. The creature is drawn ahead
+// the same way, never past the target, while cruising (not taking off or
+// landing). The original tick moves the shadow.
 
 #include <algorithm>
 #include <cstdint>
@@ -215,16 +216,16 @@ void MissileAhead(::recomp::Ctx& c, uint32_t t, int64_t part, int32_t interval) 
   Place(c, field, missile, x + along(0x50), y + along(0x54), az);
 }
 
-// A flying creature (and its shadow) the elapsed part of its next step ahead.
+// A flying creature the elapsed part of its next step ahead. The shadow can
+// be a t_stationary_combat_object. Place's frame count and frame changes
+// require an animated object, so leave the shadow to the original tick.
 void FlightAhead(::recomp::Ctx& c, uint32_t t, int64_t part, int32_t interval) {
-  const uint32_t creature = Rd32(t + 0x48), field = Rd32(t + 0x24), shadow = Rd32(t + 0x8C);
+  const uint32_t creature = Rd32(t + 0x48), field = Rd32(t + 0x24);
   const int32_t den = int32_t(Rd32(t + 0x9C));
   const int32_t state = int32_t(Rd32(creature ? creature + 0x68 : t + 0x68));
   if (!creature || !field || den <= 0 || int32_t(Rd32(t + 0x74)) <= 0 || state == 0xD ||
-      state == 0xE) {
-    PutBack(c, t);
-    return PutBack(c, t + 1);
-  }
+      state == 0xE)
+    return PutBack(c, t);
   auto it = g_ahead.find(t);
   const bool known = it != g_ahead.end() && it->second.object == creature;
   const int32_t p[3] = {known ? it->second.x : int32_t(Rd32(creature + 0xC)),
@@ -239,14 +240,6 @@ void FlightAhead(::recomp::Ctx& c, uint32_t t, int64_t part, int32_t interval) {
   }
   g_ahead[t] = {creature, field, p[0], p[1], p[2]};
   Place(c, field, creature, a[0], a[1], a[2]);
-  if (!shadow) return;
-  // Where the tick puts it: under the creature, by its height (vcall +8).
-  const uint32_t model = creature + 8;
-  const int32_t k = int32_t(Call(c, model, Rd32(Rd32(model) + 8), {})) * 8;
-  if (!g_ahead.count(t + 1))
-    g_ahead[t + 1] = {shadow, field, int32_t(Rd32(shadow + 0xC)), int32_t(Rd32(shadow + 0x10)),
-                      int32_t(Rd32(shadow + 0x14))};
-  Place(c, field, shadow, a[0] + k + 2, a[1] + k + 2, a[2]);
 }
 
 // Every walking army's sprite (and combat creature) the elapsed part of its next step ahead.
@@ -354,15 +347,13 @@ void f_007DEFD0(::recomp::Ctx& c) {
 }
 
 // t_play_combat_flight's tick and destructor (ecx = the timer; the flight
-// at -8); the shadow is filed under the timer + 1.
+// at -8).
 void f_007DD8D0(::recomp::Ctx& c) {
   PutBack(c, c.ecx);
-  PutBack(c, c.ecx + 1);
   f_007DD8D0_lifted(c);
 }
 void f_007DD690(::recomp::Ctx& c) {
   PutBack(c, c.ecx + 8);
-  PutBack(c, c.ecx + 9);
   f_007DD690_lifted(c);
 }
 
