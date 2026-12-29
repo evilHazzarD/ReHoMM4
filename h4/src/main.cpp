@@ -400,10 +400,17 @@ std::string MobileSetup() {
 #elif defined(__APPLE__) && TARGET_OS_IOS
   h4::LoadLayout(data, h4::IosPhone() ? (h4::IosBigPhone() ? "1024" : "800") : h4::IosIpadMini() ? "1024" : "1280");
 #elif defined(H4_SWITCH_APP)
-  if (h4::SwitchHandheld())
+  if (h4::SwitchHandheld()) {
+#if defined(__SWITCH2__)
+    // Switch 2's 1080p handheld display benefits from the sharper 1024 layout.
+    // Keep develop's separate saved handheld/docked choices and env overrides.
+    h4::LoadLayout(data, "1024", "layout_handheld");
+#else
     h4::LoadLayout(data, "800", "layout_handheld");
-  else
+#endif
+  } else {
     h4::LoadLayout(data, "1024", "layout_docked");
+  }
 #elif defined(H4_WEB_APP)
   {
     const int kind = MAIN_THREAD_EM_ASM_INT({
