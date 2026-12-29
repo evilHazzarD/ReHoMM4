@@ -508,14 +508,19 @@ bool SetGameLanguage(const std::string& game_dir, const std::string& code, const
       appended[i] = true;
     } else if (uint64_t(st.st_size) < a.size || uint64_t(st.st_size) > a.size + a.appended) {
       // (In between: an append that was interrupted; it is written again from the start.)
-      *error = "Data/" + a.name + " is not the GOG version the translation is for";
+      *error = "Data/" + a.name + " has an incompatible size (" + std::to_string(st.st_size) +
+               " bytes; expected original " + std::to_string(a.size) +
+               " or translated " + std::to_string(a.size + a.appended) +
+               "). Use a clean English GOG Complete 3.0 install for community translations.";
       return false;
     }
     for (const Entry& e : a.entries) {
       uint8_t now[12];
       if (!PRead(files[i].fd, now, 12, e.pos) ||
           (std::memcmp(now, e.en, 12) && std::memcmp(now, e.tr, 12))) {
-        *error = "Data/" + a.name + " is not the GOG version the translation is for";
+        *error = "Data/" + a.name + " has an incompatible archive index at byte " +
+                 std::to_string(e.pos) +
+                 ". Use a clean English GOG Complete 3.0 install for community translations.";
         return false;
       }
       // English entries pointing into the appended part cannot happen; translated ones need it.

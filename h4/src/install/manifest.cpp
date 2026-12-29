@@ -14,6 +14,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <cstdio>
+#include <set>
 #include <vector>
 
 #include "install/hash.h"
@@ -82,6 +84,43 @@ std::vector<std::string> VerifyDir(const std::string& dir,
     if (h.HexDigest() != f.sha256) bad.push_back(f.path);
   }
   return bad;
+}
+
+ExecutablePreflight InspectExecutable(const std::string& path, const ManifestFile& expected) {
+  ExecutablePreflight result;
+  FILE* f = fopen(path.c_str(), "rb");
+  if (!f) return result;
+  Sha256 h;
+  std::vector<uint8_t> buf(1 << 20);
+  for (size_t n; (n = fread(buf.data(), 1, buf.size(), f)) > 0;) {
+    result.size += n;
+    h.Update(buf.data(), n);
+  }
+  result.readable = !ferror(f);
+  fclose(f);
+  if (!result.readable) return result;
+  result.sha256 = h.HexDigest();
+  result.matches = result.size == expected.size && result.sha256 == expected.sha256;
+  return result;
+}
+
+std::string DescribeExecutable(const ExecutablePreflight& result, const ManifestFile& expected) {
+  if (result.matches)
+    return "Detected executable: GOG Complete 3.0 win11 GOG 0.2 (76223), English.";
+  std::string text = "Detected executable: unknown version/language. ";
+  if (!result.readable) return text + "heroes4.exe is missing or unreadable.";
+  return text + "heroes4.exe: " + std::to_string(result.size) + " bytes; expected " +
+         std::to_string(expected.size) + ". SHA-256: " + result.sha256 +
+         "; expected " + expected.sha256 + ".";
+}
+
+std::vector<std::string> MissingManifestFiles(const std::vector<std::string>& paths) {
+  std::set<std::string> have;
+  for (const std::string& p : paths) have.insert(Folded(p));
+  std::vector<std::string> missing;
+  for (const ManifestFile& m : Manifest())
+    if (!have.count(Folded(m.path))) missing.push_back(m.path);
+  return missing;
 }
 
 bool MakeDirs(const std::string& p) {

@@ -323,6 +323,7 @@ class Installer {
     fprintf(stderr, "installer: downloading the game from GOG in %s\n", lang.c_str());
     Start([this, lang](Task* t, std::string* error) -> bool {
       if (!EnoughSpace(Download(), error)) return false;
+      t->SetDetail("GOG download language: " + LanguageName(lang));
       if (!session_.Download(Download(), lang, t, error)) return false;
       const std::string marker = Download() + "/" + kGameLanguage;
       std::remove(marker.c_str());
@@ -462,7 +463,7 @@ class Installer {
           if (!found || f.name.size() < root.size() + 11) root = f.name.substr(0, f.name.size() - 11), found = true;
       }
       if (!found) {
-        *error = "There is no heroes4.exe in this folder. Pick the folder Heroes IV is installed in.";
+        *error = "Detected version/language: unknown. heroes4.exe is missing. Pick the folder Heroes IV is installed in.";
         return false;
       }
       // The install's spelling of every file and folder, by its lower case.
@@ -496,13 +497,27 @@ class Installer {
         if (stat(f.path.c_str(), &st) == 0) total += uint64_t(st.st_size);
         todo.push_back({f.path, respell(rel)});
       }
-      std::set<std::string> have;
-      for (const auto& f : todo) have.insert(lower(f.second));
-      for (const ManifestFile& m : Manifest())
-        if (!have.count(lower(m.path))) {
-          *error = std::string("This is not a whole Heroes IV: Complete install: ") + m.path + " is missing.";
-          return false;
+      std::vector<std::string> have;
+      std::string executable;
+      for (const auto& f : todo) {
+        have.push_back(f.second);
+        if (lower(f.second) == "heroes4.exe") executable = f.first;
+      }
+      std::string exe_error;
+      const bool valid_exe = CheckExePath(executable, t, &exe_error);
+      const auto missing = MissingManifestFiles(have);
+      if (!missing.empty()) {
+        *error = t->Detail() + " Incomplete Heroes IV: Complete folder. Missing: ";
+        for (size_t i = 0; i < std::min<size_t>(missing.size(), 5); ++i) {
+          if (i) *error += ", ";
+          *error += missing[i];
         }
+        if (missing.size() > 5) *error += " (and " + std::to_string(missing.size() - 5) + " more)";
+        *error += ". Pick the entire installed game folder or download from GOG.";
+        return false;
+      }
+      // Reject an incompatible executable before copying the gigabyte of game data.
+      if (!valid_exe) { *error = exe_error; return false; }
       RemoveTree(Unpack());
       if (!EnoughSpace(Unpack(), error)) return false;
       t->SetPhase("Copying the game");
@@ -540,22 +555,27 @@ class Installer {
 
   // heroes4.exe in `dir` is the English GOG 3.0 one: the app's code is made from it, and the game
   // loads its data sections from the file (the data of another language works with it).
-  static bool CheckExe(const std::string& dir, Task* t, std::string* error) {
+  static bool CheckExePath(const std::string& path, Task* t, std::string* error) {
     t->SetPhase("Checking heroes4.exe");
     const ManifestFile* exe = FindInManifest("heroes4.exe");
-    Sha256 h;
-    std::vector<char> buf(1 << 20);
-    if (FILE* f = fopen((dir + "/heroes4.exe").c_str(), "rb")) {
-      for (size_t n; (n = fread(buf.data(), 1, buf.size(), f)) > 0;) h.Update(buf.data(), n);
-      fclose(f);
+    if (!exe) {
+      *error = "Internal error: heroes4.exe manifest entry missing.";
+      return false;
     }
-    if (!exe || h.HexDigest() != exe->sha256) {
-      *error = "This heroes4.exe is not the one of GOG's English Heroes IV: Complete 3.0, which the app "
-               "is made for. Other versions do not work (a translated game's data does: only its "
-               "heroes4.exe must be the English one).";
+    const auto probe = InspectExecutable(path, *exe);
+    const std::string detail = DescribeExecutable(probe, *exe);
+    fprintf(stderr, "installer: %s\n", detail.c_str());
+    t->SetDetail(detail);
+    if (!probe.matches) {
+      *error = detail + " Use a clean GOG English Complete 3.0 win11 GOG 0.2 (76223) install "
+                         "or download it from GOG in the app. A translated game's data may work, "
+                         "but its executable must match.";
       return false;
     }
     return true;
+  }
+  static bool CheckExe(const std::string& dir, Task* t, std::string* error) {
+    return CheckExePath(dir + "/heroes4.exe", t, error);
   }
 
   // A GOG installer in any language: its data with the English heroes4.exe (the one it has, if it is
@@ -566,21 +586,26 @@ class Installer {
             english.path.empty() ? "" : " (an English heroes4.exe beside it)");
     Start([this, exe, bin, english](Task* t, std::string* error) -> bool {
       t->SetPhase("Preparing");
+      std::string suggested_lang = InstallerLanguage(exe.name);
+      std::string filename = exe.name;
+      for (char& c : filename) c = char(std::tolower(static_cast<unsigned char>(c)));
+      if (suggested_lang == "xx" && filename.find("english") != std::string::npos) suggested_lang = "en";
+      const bool expected_build = filename.find("76223") != std::string::npos;
+      t->SetDetail("Installer filename: language " +
+                   (suggested_lang == "xx" ? std::string("unknown") : suggested_lang) +
+                   ", version " + (expected_build ? "76223" : "unknown") + " (unverified).");
       RemoveTree(Unpack());  // an earlier, unfinished unpack (can take a while)
       if (!EnoughSpace(Unpack(), error)) return false;
       if (!inno::Extract(exe, bin, ScratchDir() + "/installer-links", Unpack(), t, error)) return false;
       std::string exe_error;
       if (!CheckExe(Unpack(), t, &exe_error)) {
         if (english.path.empty() || !CopyFile(english.path, Unpack() + "/heroes4.exe")) {
-          *error = "This installer's heroes4.exe is not the one of GOG's English version, which the "
-                   "app is made for. Put heroes4.exe from GOG's English version beside the "
-                   "installer files (or pick it with them), and the game plays in the "
-                   "installer's language.";
+          *error = exe_error + " For a non-English installer, select the supported English "
+                               "heroes4.exe alongside the matching .exe and -1.bin files.";
           return false;
         }
         if (!CheckExe(Unpack(), t, error)) {
-          *error = "The heroes4.exe beside the installer is not the one of GOG's English Heroes IV: "
-                   "Complete 3.0 either.";
+          *error = "The extra heroes4.exe is also incompatible. " + *error;
           return false;
         }
       }
@@ -776,6 +801,8 @@ class Installer {
       const uint64_t total = task_->total, done = task_->done;
       ui_.Color(232, 220, 190);
       y = ui_.Paragraph(y, task_->Phase());
+      const std::string detail = task_->Detail();
+      if (!detail.empty()) y = ui_.Paragraph(y, detail);
       y += ch;
       const float bw = ui_.safe.w * 0.8f, bx = ui_.safe.x + (ui_.safe.w - bw) / 2;
       SDL_FRect bar{bx, y, bw, ch * 2};
