@@ -52,6 +52,9 @@ static int mkdir(const char* path, int) { return _mkdir(path); }
 
 #if defined(H4_MOBILE)
 #include "filter_notice.h"
+#if defined(__ANDROID__) || defined(__APPLE__)
+#include "diagnostics.h"
+#endif
 #include "renderer.h"
 #include "install/installer.h"
 #include "intro.h"
@@ -353,6 +356,9 @@ std::string g_install_auto;  // --install-auto=files|gog|folder:<path> (testing)
 std::string MobileSetup() {
   std::string files, data;
   MobileDirs(&files, &data);
+#if defined(__ANDROID__) || defined(__APPLE__)
+  h4::diagnostics::SetPlayerDir(data);
+#endif
   // Testing the installer beside an existing install: H4_FILES_DIR=<subfolder> (relative to the
   // app's files folder) is where the game is looked for and installed.
   if (const char* sub = std::getenv("H4_FILES_DIR"); sub && *sub)

@@ -328,8 +328,12 @@ chosen in ⚙ settings).
 again online.
 
 **The game crashed or behaves oddly.** Open an [issue](https://github.com/evilHazzarD/ReHoMM4/issues),
-say which device, and attach the log `h4.log` and the newest file of `crashes/`. They are in the
-game's player folder:
+say which device. On Android, iPhone/iPad and Mac, open ⚙ → **Share diagnostics**, review the
+summary and share (or copy on Mac) explicitly. It contains the version, platform, renderer when
+known, and counts of recognized error markers in bounded log and crash-report reads, not raw
+logs, save names, credentials or paths. It never uploads anything automatically. If more detail
+is needed, review and redact the log `h4.log` and the newest file of `crashes/` before sharing.
+They are in the game's player folder:
 
 | Device | Player folder |
 |---|---|

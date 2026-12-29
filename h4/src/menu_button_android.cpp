@@ -12,6 +12,7 @@
 #include "language.h"
 #include "filter_notice.h"
 #include "renderer.h"
+#include "diagnostics.h"
 #include "intro.h"
 #include "menu_button.h"
 #include "pad_config.h"
@@ -211,4 +212,9 @@ extern "C" JNIEXPORT void JNICALL Java_games_hazzard_heroes4_HeroesActivity_h4Pa
   else if (name == "preset") h4::ApplyPadPreset(int(value));
   else if (name == "reset") h4::ResetPadConfig();
   else if (name.rfind("button", 0) == 0) h4::SetPadBinding(std::atoi(name.c_str() + 6), int(value));
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_games_hazzard_heroes4_HeroesActivity_h4Diagnostics(JNIEnv* env, jclass) {
+  const std::string text = h4::diagnostics::Report(H4_VERSION_STRING, "Android");
+  return env->NewStringUTF(text.c_str());
 }

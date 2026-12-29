@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "language.h"
+#include "diagnostics.h"
 #include "filter_notice.h"
 #include "gamepad_help.h"
 #include "intro.h"
@@ -204,6 +205,27 @@ void SetMenu(UIButton* b) {
   NSMutableArray<UIMenuElement*>* items = [NSMutableArray array];
   [items addObject:sides];
   [items addObject:scaling];
+  [items addObject:[UIAction actionWithTitle:Uk() ? @"Поділитися діагностикою" : @"Share diagnostics"
+                                      image:nil identifier:nil handler:^(UIAction*) {
+    NSString* report = Str(h4::diagnostics::Report(H4_VERSION_STRING, "iOS/iPadOS"));
+    UIAlertController* preview = [UIAlertController alertControllerWithTitle:Uk() ? @"Перегляньте діагностику" : @"Review diagnostics"
+                                                                     message:report preferredStyle:UIAlertControllerStyleAlert];
+    [preview addAction:[UIAlertAction actionWithTitle:Uk() ? @"Скасувати" : @"Cancel"
+                                               style:UIAlertActionStyleCancel handler:nil]];
+    [preview addAction:[UIAlertAction actionWithTitle:Uk() ? @"Поділитися" : @"Share"
+                                               style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        UIActivityViewController* sheet = [[UIActivityViewController alloc] initWithActivityItems:@[ report ]
+                                                                              applicationActivities:nil];
+        UIViewController* presenter = Top();
+        sheet.popoverPresentationController.sourceView = presenter.view;
+        sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(presenter.view.bounds),
+                                                                   CGRectGetMidY(presenter.view.bounds), 1, 1);
+        [presenter presentViewController:sheet animated:YES completion:nil];
+      });
+    }]];
+    [Top() presentViewController:preview animated:YES completion:nil];
+  }]];
   UIAction* upd = [UIAction actionWithTitle:Uk() ? @"Перевірити оновлення" : @"Check for updates"
                                       image:[UIImage systemImageNamed:@"arrow.down.circle"]
                                  identifier:nil

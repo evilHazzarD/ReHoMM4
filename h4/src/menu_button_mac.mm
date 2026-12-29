@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "language.h"
+#include "diagnostics.h"
 #include "intro.h"
 #include "window_mode.h"
 #include "pad_config.h"
@@ -268,10 +269,21 @@ void ShowSettings() {
   const bool uk = UkUi();
   const CGFloat width = 440, pad = 18, inner = width - 2 * pad;
   H4MacChoiceTarget* target = [H4MacChoiceTarget new];
-  enum { kUpdate, kClose, kPad };
+  enum { kUpdate, kClose, kPad, kDiagnostics };
   target.done = [uk](int i) {
     if (i == kUpdate) dispatch_async(dispatch_get_main_queue(), ^{ CheckForUpdates(); });
     if (i == kPad) dispatch_async(dispatch_get_main_queue(), ^{ ShowGamepad(); });
+    if (i == kDiagnostics) dispatch_async(dispatch_get_main_queue(), ^{
+      const std::string report = h4::diagnostics::Report(H4_VERSION_STRING, "macOS");
+      h4::ShowMacChoice((__bridge void*)g_button, uk ? "Перегляньте діагностику" : "Review diagnostics",
+                       report, {uk ? "Копіювати" : "Copy", uk ? "Скасувати" : "Cancel"}, [report](int choice) {
+        if (choice == 0) {
+          [NSPasteboard.generalPasteboard clearContents];
+          [NSPasteboard.generalPasteboard setString:Str(report) forType:NSPasteboardTypeString];
+        }
+        BackToSettings();
+      });
+    });
   };
   std::vector<NSView*> rows;
   auto text = [&](const std::string& t, NSFont* font, NSColor* color, NSTextAlignment align) {
@@ -416,6 +428,13 @@ void ShowSettings() {
     b.tag = kPad;
     b.frame = NSMakeRect(0, 0, 110, 24);
     titled(uk ? "Геймпад" : "Gamepad", b, 28);
+  }
+  {
+    NSButton* b = h4::MakeButton(uk ? @"Переглянути" : @"Review", @selector(pick:));
+    b.target = target;
+    b.tag = kDiagnostics;
+    b.frame = NSMakeRect(0, 0, 110, 24);
+    titled(uk ? "Поділитися діагностикою" : "Share diagnostics", b, 28);
   }
   target.checked = checked;
   target.paths = paths;

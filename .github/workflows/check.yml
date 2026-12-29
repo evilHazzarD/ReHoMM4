@@ -30,3 +30,9 @@ jobs:
         run: for f in tools/*.sh tools/release/*.sh platforms/*.sh platforms/*/*.sh assets/icon/*.sh tests/scripts/*.sh; do bash -n "$f"; done
       - name: collage tool compiles
         run: c++ -std=c++17 -Wall -fsyntax-only tools/re/collage/collage.cpp
+      - name: diagnostics privacy tests
+        run: |
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          c++ -std=c++17 -Wall -Wextra -Werror tests/scripts/diagnostics.cpp -o "$scratch/test"
+          "$scratch/test" "$scratch/player"

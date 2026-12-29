@@ -301,6 +301,33 @@ public class HeroesActivity extends SDLActivity {
         return d;
     }
 
+    private static native String h4Diagnostics();
+
+    private static void previewDiagnostics(HeroesActivity a, boolean uk) {
+        final String report;
+        try {
+            report = h4Diagnostics();
+        } catch (UnsatisfiedLinkError e) {
+            return;
+        }
+        android.widget.TextView preview = new android.widget.TextView(a);
+        preview.setText(report);
+        preview.setTextIsSelectable(true);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(a);
+        scroll.addView(preview);
+        new android.app.AlertDialog.Builder(a)
+                .setTitle(uk ? "Діагностика (перегляньте перед надсиланням)" : "Diagnostics (review before sharing)")
+                .setView(scroll)
+                .setNegativeButton(uk ? "Скасувати" : "Cancel", null)
+                .setPositiveButton(uk ? "Поділитися" : "Share", (d, w) -> {
+                    android.content.Intent send = new android.content.Intent(android.content.Intent.ACTION_SEND);
+                    send.setType("text/plain");
+                    send.putExtra(android.content.Intent.EXTRA_TEXT, report);
+                    a.startActivity(android.content.Intent.createChooser(send, null));
+                })
+                .show();
+    }
+
     private static native String h4GameFolder();  // menu_button_android.cpp
     private static native String h4FilterLabel(boolean uk);  // the scaling filter (F10's)
     private static native String h4RendererLabel(boolean uk);  // GPU or CPU (renderer.h)
@@ -650,6 +677,14 @@ public class HeroesActivity extends SDLActivity {
             row.addView(set);
             box.addView(row);
         }
+        android.widget.Button diagnostics = new android.widget.Button(a);
+        diagnostics.setAllCaps(false);
+        diagnostics.setText(uk ? "Поділитися діагностикою" : "Share diagnostics");
+        diagnostics.setOnClickListener(v -> {
+            if (dialog[0] != null) dialog[0].dismiss();
+            previewDiagnostics(a, uk);
+        });
+        box.addView(diagnostics);
         dialog[0] = shown(a, compactDialog(a, uk ? "Налаштування" : "Settings", box)
                 .setPositiveButton(uk ? "Закрити" : "Close", null)
                 .show());
