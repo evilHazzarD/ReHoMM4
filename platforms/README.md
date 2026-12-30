@@ -200,6 +200,9 @@ plus `H4_INSTALL_AUTO` / `--install-auto=files|gog` to press a button at start;
 
 A mouse, trackpad or keyboard connected to the device works as on the Mac.
 
+The manual Save dialog suggests an unused timestamped name, so you can save without a
+keyboard. You can still edit the name or select an existing save as before.
+
 A gamepad works on every device (the Switch's Joy-Cons and Pro Controller, the Steam Deck's
 controls, Xbox, PlayStation and MFi pads on the Mac, iPhone, iPad, Android and Linux): it is the
 mouse and the game's keyboard shortcuts (`H4Manual.pdf`, "Keyboard Shortcuts"). A, B, X and Y go by

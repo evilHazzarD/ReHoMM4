@@ -53,6 +53,9 @@ replace 005A29A0 button_group_add
 replace 006ECB80 dialog_add_button
 replace 00584260 combat_field_size
 
+# Prefill an unused name when the manual Save dialog opens (src/save_name.cpp).
+replace 006EE9C0 save_dialog_ctor
+
 # Dev instrumentation (src/debug_hooks.cpp; uncomment together with
 # H4_DEBUG_HOOKS=ON):
 # replace 008D0F20 modal_pump
