@@ -21,6 +21,7 @@ if [[ -f "$X/src/runtime/dispatch.cpp" ]]; then
                "$ROOT"/patches/x86recomp-zzzzzzzzzzzzzzz-pad-double-click.patch \
                "$ROOT"/patches/x86recomp-zzzzzzzzzzzzzzzz-windows-arm64.patch \
                "$ROOT"/patches/x86recomp-zzzzzzzzzzzzzzzzz-touch-controls.patch \
+               "$ROOT"/patches/x86recomp-zzzzzzzzzzzzzzzzzz-safe-mode.patch \
                "$ROOT"/patches/x86recomp-zzzzzzzzzzzzzzzzzz-touch-drag.patch \
                "$cancel_patch"; do
     if [[ $drag_applied == true && $patch == *-touch-controls.patch ]]; then continue; fi

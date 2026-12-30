@@ -424,6 +424,36 @@ Older installers (such as the German 3.0 of build 25023) do not work.
 **A translation does not download.** It needs the internet the first time it is chosen; try
 again online.
 
+**Safe Mode (graphics startup recovery).** Close the game completely before choosing one
+of these recovery launches. The CPU renderer avoids SDL_GPU, but still uses SDL for
+displaying frames; it is not guaranteed to fix every graphics or installation problem.
+
+- **Mac:** in Terminal, `open -a ReHoMM4 --args --safe-mode`.
+- **Windows:** run `ReHoMM4.exe --safe-mode` from its folder in Command Prompt (or append
+  `--safe-mode` to a separate shortcut's Target).
+- **Linux / Steam Deck:** run `./ReHoMM4 --safe-mode` or use Safe Mode from the desktop
+  entry's actions (rerun `install-desktop-entry.sh` if it was installed before this version).
+  On Steam Deck, the same flag can go in the non-Steam game's launch options.
+- **Android:** long-press the ReHoMM4 launcher icon and choose Safe Mode where the launcher
+  supports app shortcuts. If a failed or existing process is still open, force stop the
+  app from Android's app settings first; the shortcut does not terminate a running match.
+- **iPhone / iPad:** copy an empty regular file named exactly `safe-mode` (no extension)
+  into ReHoMM4's Documents folder through Files or Finder, then start the app. Remove the
+  file to go back to normal. The same file placed in `player/safe-mode` works on Mac,
+  Windows, Linux and Android even if no launcher shortcut is available.
+- **Switch / browser:** already use the CPU renderer; there is no alternate GPU startup mode.
+
+An explicit `H4_GFX` in the environment or the existing `player/env` file wins over manual
+Safe Mode. Without that override, a manual recovery launch takes precedence over the saved
+renderer selection for that launch only (a marker file applies at each launch until removed).
+After a confirmed GPU *first graphics-device creation failure*, the next launch with
+Renderer = Auto selects CPU, remembers its Auto verdict, and records the reason in the log.
+Other crashes/hangs, a crash after a graphics device was successfully created, an unrecognized
+or stale log, and an explicitly chosen GPU do not trigger this switch. There is no automatic
+process restart. Choose GPU in Settings to retry the GPU; switching from GPU back to Auto
+clears its verdict and measures anew on the platforms that already use the Auto performance
+heuristic. No save files are changed by selecting Safe Mode.
+
 **The game crashed or behaves oddly.** Open an [issue](https://github.com/evilHazzarD/ReHoMM4/issues),
 say which device. In ⚙ → **Share diagnostics**, review the sanitized summary, then explicitly
 share on Android/iPhone/iPad, copy on Mac, or export a local report. On Linux, Windows and Switch

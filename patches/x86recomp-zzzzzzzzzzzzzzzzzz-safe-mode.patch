@@ -1,0 +1,20 @@
+--- a/src/runtime/hle/present.cpp
++++ b/src/runtime/hle/present.cpp
+@@ -160,4 +160,15 @@
+ std::unique_ptr<gfx::Device> CreateGfxDevice(SDL_Window* w) {
+-  std::unique_ptr<gfx::Device> d = gfx::CreateDevice(GfxBackend(), w);
+-  if (!d) FatalF("cannot create the graphics device");
++  static bool device_created = false;  // all graphics devices are created on the game's main thread
++  const auto backend = GfxBackend();
++  std::unique_ptr<gfx::Device> d = gfx::CreateDevice(backend, w);
++  if (!d) {
++    // Exact marker consumed only from the previous, successfully rotated log.
++    // Generic crashes or errors after a device was created do not set it.
++    if (!device_created && backend == gfx::Backend::Gpu) {
++      std::fprintf(stderr, "rehomm4: confirmed GPU startup device creation failure v1\n");
++      std::fflush(stderr);
++    }
++    FatalF("cannot create the graphics device");
++  }
++  device_created = true;
+   if (const char* f = Env("FILTER")) d->SetPresentFilter(f);

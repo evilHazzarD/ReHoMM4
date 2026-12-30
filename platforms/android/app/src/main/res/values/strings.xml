@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ReHoMM4</string>
+    <string name="safe_mode">Safe Mode</string>
+    <string name="safe_mode_long">Safe Mode (CPU renderer)</string>
 </resources>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="safe_mode"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher"
+        android:shortcutShortLabel="@string/safe_mode"
+        android:shortcutLongLabel="@string/safe_mode_long">
+        <intent android:action="games.hazzard.heroes4.SAFE_MODE"
+            android:targetPackage="games.hazzard.heroes4"
+            android:targetClass="games.hazzard.heroes4.HeroesActivity" />
+    </shortcut>
+</shortcuts>

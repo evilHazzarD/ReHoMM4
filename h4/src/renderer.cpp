@@ -1,6 +1,7 @@
 // renderer.h: the GPU or the CPU draws the frame on phones and tablets.
 
 #include "renderer.h"
+#include "safe_mode.h"
 
 #include <chrono>
 #include <cstdio>
@@ -54,11 +55,12 @@ std::string ReadWord(const std::string& path) {
   return w;
 }
 
-void WriteWord(const std::string& path, const char* w) {
+bool WriteWord(const std::string& path, const char* w) {
   if (FILE* f = std::fopen(path.c_str(), "w")) {
-    std::fputs(w, f);
-    std::fclose(f);
+    const bool wrote = std::fputs(w, f) >= 0;
+    return std::fclose(f) == 0 && wrote;
   }
+  return false;
 }
 
 // Auto's verdict: <player>/renderer_auto ("soft": the GPU was too slow; none: not known yet).
@@ -183,16 +185,34 @@ void ToggleTouchDragMode() {
   else std::filesystem::remove(tmp, ec);
 }
 
-void LoadRenderer(const std::string& data_dir) {
+void LoadRenderer(const std::string& data_dir, bool manual_safe_mode, bool prior_gpu_failure) {
   std::lock_guard<std::mutex> l(g_mu);
   g_dir = data_dir;
   const std::string c = ReadWord(data_dir + "/renderer");
   g_choice = c == "gpu" || c == "soft" ? c : "auto";
-  const bool soft = g_choice == "soft" || (g_choice == "auto" && AutoSoft());
-  if (soft) setenv("H4_GFX", "soft", 0);  // (an H4_GFX of the environment wins)
+  const char* explicit_gfx = std::getenv("H4_GFX");
+  const auto reason = safe_mode::Select(explicit_gfx, manual_safe_mode, g_choice, AutoSoft(), prior_gpu_failure);
+  if (safe_mode::RequestsCpu(reason) && setenv("H4_GFX", "soft", 0) != 0)
+    std::fprintf(stderr, "h4: could not select CPU renderer\n");
   const char* gfx = std::getenv("H4_GFX");
   g_soft = gfx && !std::strcmp(gfx, "soft");
+#if defined(__ANDROID__) || defined(__APPLE__)
   g_watch = g_choice == "auto" && !g_soft && !gfx;
+#else
+  // Do not introduce the phone/Mac performance-based heuristic on PCs.
+  g_watch = false;
+#endif
+  if (reason == safe_mode::Reason::PriorGpuFailure && g_soft) {
+    // The existing Auto preference, not the user-selected renderer, remembers
+    // this verdict. Choosing GPU (then Auto to try it again) stays available.
+    const bool saved = WriteWord(g_dir + "/renderer_auto", "soft");
+    std::printf("h4: Safe Mode: prior GPU device creation failed; CPU %s\n",
+                saved ? "selected by Auto" : "selected for this launch only (could not save Auto choice)");
+  } else if (reason == safe_mode::Reason::Manual && g_soft) {
+    std::printf("h4: Safe Mode: CPU requested for this launch; saved renderer unchanged\n");
+  } else if (manual_safe_mode && reason == safe_mode::Reason::Environment) {
+    std::printf("h4: Safe Mode request ignored: explicit H4_GFX wins\n");
+  }
   std::printf("h4: renderer %s (%s)%s\n", g_soft ? "CPU" : "GPU", g_choice.c_str(),
               g_watch ? ", the GPU's speed watched" : "");
 }

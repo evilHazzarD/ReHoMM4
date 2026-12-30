@@ -11,7 +11,7 @@
 namespace h4 {
 
 // Before the graphics device is made (main.cpp's MobileSetup); an H4_GFX of the environment wins.
-void LoadRenderer(const std::string& data_dir);
+void LoadRenderer(const std::string& data_dir, bool manual_safe_mode = false, bool prior_gpu_failure = false);
 
 // The game's present took `ms` (resolution.cpp's present hook): auto's measurement.
 void NotePresent(double ms);
