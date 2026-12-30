@@ -1,0 +1,83 @@
+diff --git a/src/runtime/hle/autosave_path.h b/src/runtime/hle/autosave_path.h
+new file mode 100644
+index 0000000..1554cd9
+--- /dev/null
++++ b/src/runtime/hle/autosave_path.h
+@@ -0,0 +1,38 @@
++#pragma once
++#include <string>
++#include <string_view>
++
++namespace recomp::autosave_path {
++// Heroes IV's Russian translation uses CP1251 filenames for the two native
++// rolling autosaves. APFS/HFS+ reject those raw non-UTF-8 bytes. Translate
++// only these two exact basenames in a Games directory; other filenames and
++// all other host platforms keep their existing behavior.
++inline bool IsGamesDirectory(std::string_view path) {
++  const auto pos = path.find_last_of("/\\");
++  std::string_view base = pos == std::string_view::npos ? path : path.substr(pos + 1);
++  if (base.size() != 5) return false;
++  constexpr std::string_view games = "games";
++  for (size_t i = 0; i < base.size(); ++i) {
++    char c = base[i];
++    if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
++    if (c != games[i]) return false;
++  }
++  return true;
++}
++struct NamePair { std::string_view guest, host, decomposed; };
++inline constexpr NamePair kRussianNames[] = {
++  {"\xd2\xe5\xea\xf3\xf9\xe8\xe9 \xd5\xee\xe4.h4s", "Текущий Ход.h4s", "Текущий Ход.h4s"},
++  {"\xcf\xf0\xe5\xe4\xfb\xe4\xf3\xf9\xe8\xe9 \xd5\xee\xe4.h4s", "Предыдущий Ход.h4s", "Предыдущий Ход.h4s"},
++};
++inline std::string ForHost(std::string_view dir, std::string_view name) {
++  if (IsGamesDirectory(dir))
++    for (const auto& pair : kRussianNames) if (name == pair.guest) return std::string(pair.host);
++  return std::string(name);
++}
++inline std::string ForGuest(std::string_view dir, std::string_view name) {
++  if (IsGamesDirectory(dir))
++    for (const auto& pair : kRussianNames)
++      if (name == pair.host || name == pair.decomposed) return std::string(pair.guest);
++  return std::string(name);
++}
++}  // namespace recomp::autosave_path
+diff --git a/src/runtime/hle/kernel32_file.cpp b/src/runtime/hle/kernel32_file.cpp
+index 5ba4f62..dc858ab 100644
+--- a/src/runtime/hle/kernel32_file.cpp
++++ b/src/runtime/hle/kernel32_file.cpp
+@@ -36,4 +36,5 @@
+ #include "runtime/hle/hle.h"
+ #include "runtime/hle/kernel32_state.h"
++#include "runtime/hle/autosave_path.h"
+ #include "runtime/hle/win32.h"
+ #include "runtime/lazy_mem.h"
+@@ -141,4 +142,7 @@ std::string Resolve(const std::string& root, const std::vector<std::string>& com
+   for (size_t i = 0; i < comps.size(); i++) {
+     std::string want = comps[i];
++#if defined(__APPLE__)
++    if (i + 1 == comps.size()) want = autosave_path::ForHost(cur, want);
++#endif
+     std::string next = cur + "/" + want;
+     struct stat st;
+@@ -788,5 +792,10 @@ void FillFindData(uint32_t fd, const std::string& host_dir, const std::string& n
+   Wr32(fd + 28, uint32_t(uint64_t(st.st_size) >> 32));
+   Wr32(fd + 32, uint32_t(st.st_size));
++  // Stat the real host name, but return the original guest CP1251 spelling.
++#if defined(__APPLE__)
++  PutStr(fd + 44, autosave_path::ForGuest(host_dir, name).substr(0, 259));
++#else
+   PutStr(fd + 44, name.substr(0, 259));  // cFileName
++#endif
+   // cAlternateFileName (8.3) left empty.
+ }
+@@ -805,5 +814,9 @@ HLE("kernel32.dll", FindFirstFileA, 2) {
+     if (!d) continue;
+     while (dirent* e = readdir(d)) {
++#if defined(__APPLE__)
++      std::string ln = Lower(autosave_path::ForGuest(hdir, e->d_name));
++#else
+       std::string ln = Lower(e->d_name);
++#endif
+       if (WildcardMatch(lmask.c_str(), ln.c_str()) && seen.insert(ln).second)
+         f->entries.push_back({hdir, e->d_name});
