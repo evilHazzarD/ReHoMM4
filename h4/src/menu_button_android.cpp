@@ -68,6 +68,23 @@ bool PadEvent(const SDL_Event& e) {
 }
 }  // namespace
 
+// Native startup has finished the local backup; Java may now begin save synchronization.
+bool AndroidStartSaveSync() {
+  auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+  jclass cls = env ? Activity(env) : nullptr;
+  jmethodID m = cls ? env->GetStaticMethodID(cls, "h4StartSaveSync", "()V") : nullptr;
+  if (!m) {
+    if (env) env->ExceptionClear();
+    return false;
+  }
+  env->CallStaticVoidMethod(cls, m);
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    return false;
+  }
+  return true;
+}
+
 // HeroesActivity.h4CutoutMargin: the camera notch's side, a fraction of the screen's width.
 bool AndroidSafeAreaMargin(float* fraction) {
   auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());

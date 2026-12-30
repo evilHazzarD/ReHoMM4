@@ -38,7 +38,13 @@ public class HeroesActivity extends SDLActivity {
     @Override
     protected void onCreate(android.os.Bundle b) {
         super.onCreate(b);
-        SaveSync.start(this);  // saves kept in step with a picked (synced) folder
+        SaveSync.prepare(this);  // native startup snapshots precede the sync worker
+    }
+
+    // Called synchronously by the native game thread after the startup snapshot.
+    public static void h4StartSaveSync() {
+        HeroesActivity a = self();
+        if (a != null) SaveSync.start(a);
     }
 
     @Override
@@ -622,6 +628,12 @@ public class HeroesActivity extends SDLActivity {
                     if (openUri(a, u)) close.run();
                 });
             }
+            java.io.File backups = new java.io.File(filesRoot(a), "player/save-backups");
+            if (backups.isDirectory()) {
+                final android.net.Uri u = ownFolder(a, backups);
+                folderRow(a, box, uk ? "Резервні копії" : "Startup save backups", backups.getPath(), dp,
+                        u == null ? null : () -> { if (openUri(a, u)) close.run(); });
+            }
             if (game != null && !game.isEmpty()) {
                 final java.io.File g = new java.io.File(game);
                 final android.net.Uri u = ownFolder(a, g);
@@ -970,6 +982,8 @@ public class HeroesActivity extends SDLActivity {
             final String sidesPath) {
         final HeroesActivity a = self();
         if (a == null) return;
+        // Fallback if the early JNI callback failed: the main menu is after native startup.
+        if (show) SaveSync.start(a);
         a.runOnUiThread(() -> {
             menuShown = show;
             if (!show) {

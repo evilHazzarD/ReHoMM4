@@ -398,7 +398,7 @@ variable `H4_FILTER=<name>` (`nearest`, `bilinear`, `sharp`, `bicubic`, `lanczos
 
 ## Startup save backups and portable export
 
-On Mac, Linux/Steam Deck, Windows, iPhone and iPad, the app snapshots local `.h4s`
+On Mac, Linux/Steam Deck, Windows, Android, iPhone and iPad, the app snapshots local `.h4s`
 saves **at startup, before the game and built-in save sync start**. The first
 launch after installing an updated app also makes a generation (before that new
 version plays, not before installation). It keeps the five most recent distinct
@@ -407,7 +407,9 @@ in-game autosave rotation and it cannot recover progress since the last startup.
 
 The desktop backup folder is `player/save-backups/` in the data directory.
 On iPhone/iPad it is `save-backups/` in the app's Documents folder, available
-through Files/Finder; the copies stay on the device until exported. Each
+through Files/Finder; the copies stay on the device until exported. Android
+uses `player/save-backups/`; the Startup save backups row in the app's
+settings opens this folder through its existing Files provider. Each
 completed generation has `install/` and `games/`, matching the original
 save locations below `player/data/h4/install/`. The operation copies only
 regular save files, up to 1000 files / 128 MB per generation, and never
@@ -436,9 +438,9 @@ Alternatively, while the game is closed and sync paused, manually copy a
 snapshot's files to the corresponding saved-game directory under the overlay,
 using unused names ending in `.h4s`.
 
-Android and Switch startup snapshots are not yet enabled; Android starts
-its sync thread independently on activity creation. The browser has separate
-export/import buttons on its start screen.
+Switch startup snapshots are not yet enabled. The browser has separate
+export/import buttons on its start screen. Mobile native archive import UI is
+not available yet: copy backups off the device for safe desktop export/recovery.
 
 ## Saves on several devices
 

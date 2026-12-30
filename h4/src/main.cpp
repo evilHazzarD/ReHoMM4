@@ -60,7 +60,7 @@ static int mkdir(const char* path, int) { return _mkdir(path); }
 #include "language.h"
 #include "menu_button.h"
 #include "save_sync.h"
-#if (defined(H4_DESKTOP_APP) && !defined(H4_WEB_APP)) || (defined(__APPLE__) && TARGET_OS_IOS)
+#if (defined(H4_DESKTOP_APP) && !defined(H4_WEB_APP)) || (defined(__APPLE__) && TARGET_OS_IOS) || defined(__ANDROID__)
 #include "save_backup.h"
 #endif
 #endif
@@ -77,6 +77,7 @@ bool IosSafeAreaMargin(float* fraction);
 #if defined(__ANDROID__)
 namespace h4 {
 bool AndroidSafeAreaMargin(float* fraction);  // menu_button_android.cpp: the camera notch's side
+bool AndroidStartSaveSync();
 }
 #endif
 
@@ -428,19 +429,32 @@ std::string MobileSetup() {
   setenv("H4_FILTER", "fsr", 0);
   setenv("H4_DEBAND", "1", 0);
   setenv("H4_SHARPNESS", "0.2", 0);
-#if (defined(H4_DESKTOP_APP) && !defined(H4_WEB_APP)) || (defined(__APPLE__) && TARGET_OS_IOS)
+#if (defined(H4_DESKTOP_APP) && !defined(H4_WEB_APP)) || (defined(__APPLE__) && TARGET_OS_IOS) || defined(__ANDROID__)
   // Updating the app leaves player/ intact. Snapshot at startup,
   // before either the game or the sync thread can change the local saved games.
-  std::string backup_status;
-  #if defined(__APPLE__) && TARGET_OS_IOS
-  // The actual player data is in Library/Application Support; put backup copies
-  // under Documents where the player can export them through Files/Finder.
-  const bool backup_ok = h4::SnapshotSavesBeforeStart(data, H4_VERSION_STRING, &backup_status,
-                                                       files + "/save-backups");
+  auto snapshot = [&] {
+    std::string backup_status;
+#if defined(__APPLE__) && TARGET_OS_IOS
+    // Put copies in Documents (visible in Files/Finder), not the private Library.
+    const bool backup_ok = h4::SnapshotSavesBeforeStart(data, H4_VERSION_STRING, &backup_status,
+                                                         files + "/save-backups");
 #else
-  const bool backup_ok = h4::SnapshotSavesBeforeStart(data, H4_VERSION_STRING, &backup_status);
+    const bool backup_ok = h4::SnapshotSavesBeforeStart(data, H4_VERSION_STRING, &backup_status);
 #endif
-  std::fprintf(stderr, "h4: save backup: %s%s\n", backup_ok ? "" : "failed: ", backup_status.c_str());
+    std::fprintf(stderr, "h4: save backup: %s%s\n", backup_ok ? "" : "failed: ", backup_status.c_str());
+  };
+#if defined(__ANDROID__)
+  // If SDL recreates the activity within the same process, the Java sync
+  // worker could already be running. Do not start a concurrent snapshot.
+  static bool android_snapshot_attempted = false;
+  if (!android_snapshot_attempted) {
+    android_snapshot_attempted = true;
+    snapshot();
+  }
+  if (!h4::AndroidStartSaveSync()) std::fprintf(stderr, "h4: save sync startup deferred to menu\n");
+#else
+  snapshot();
+#endif
 #endif
 #if defined(H4_DESKTOP_APP)
   // Saves in iCloud Drive/ReHOMM4 (Mac, save_sync_apple.mm) or ~/ReHOMM4 (Linux, save_sync.cpp),
