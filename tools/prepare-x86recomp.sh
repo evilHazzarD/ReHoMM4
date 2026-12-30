@@ -23,7 +23,8 @@ if [[ -f "$X/src/runtime/dispatch.cpp" ]]; then
                "$ROOT"/patches/x86recomp-zzzzzzzzzzzzzzzzz-touch-controls.patch \
                "$ROOT"/patches/x86recomp-zzzzzzzzzzzzzzzzzz-safe-mode.patch \
                "$ROOT"/patches/x86recomp-zzzzzzzzzzzzzzzzzz-touch-drag.patch \
-               "$cancel_patch"; do
+               "$cancel_patch" \
+               "$ROOT/patches/x86recomp-zzzzzzzzzzzzzzzzzzzz-russian-autosave-path.patch"; do
     if [[ $drag_applied == true && $patch == *-touch-controls.patch ]]; then continue; fi
     if [[ $cancel_applied == true && $patch == *-touch-drag.patch ]]; then continue; fi
     if ! git -C "$X" apply --reverse --check "$patch" 2>/dev/null; then
