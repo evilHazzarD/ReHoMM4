@@ -5,9 +5,15 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 (cd "$TMP"; git apply --include=src/runtime/hle/touch_zoom.h "$ROOT/patches/x86recomp-zzzzzzzzzzzzzzzzz-touch-controls.patch")
 (cd "$TMP"; git apply --include=src/runtime/hle/touch_confirm.h "$ROOT/patches/x86recomp-zzzzzzzzzzzzzzzzz-touch-controls.patch")
+(cd "$TMP"; git apply --include=src/runtime/hle/touch_drag.h "$ROOT/patches/x86recomp-zzzzzzzzzzzzzzzzzz-touch-drag.patch")
+(cd "$TMP"; git apply --include=src/runtime/hle/touch_drag.h "$ROOT/patches/x86recomp-zzzzzzzzzzzzzzzzzzz-touch-cancel.patch")
 cat >"$TMP/test.cpp" <<'CPP'
 #include "runtime/hle/touch_zoom.h"
 #include "runtime/hle/touch_confirm.h"
+#include "runtime/hle/touch_drag.h"
+#include <vector>
+#include <utility>
+#include <tuple>
 #include "touch_battlefield.h"
 #include "renderer.h"
 #include <cassert>
@@ -62,6 +68,58 @@ int main(int argc, char** argv) {
   h4::LoadBattlefieldConfirmation(argv[1]);
   assert(std::string(getenv("H4_CONFIRM_BATTLEFIELD")) == "1");
 
+  unsetenv("H4_TOUCH_DRAG_MODE");
+  h4::LoadTouchDragMode(argv[1]);
+  assert(std::string(getenv("H4_TOUCH_DRAG_MODE")) == "0");
+  assert(h4::TouchDragModeLabel(false) == "Touch Drag Mode: Off");
+  h4::ToggleTouchDragMode();
+  assert(h4::TouchDragModeLabel(false) == "Touch Drag Mode: On (from the next start)");
+  assert(std::string(getenv("H4_TOUCH_DRAG_MODE")) == "0");
+  unsetenv("H4_TOUCH_DRAG_MODE");
+  h4::LoadTouchDragMode(argv[1]);
+  assert(std::string(getenv("H4_TOUCH_DRAG_MODE")) == "1");
+  assert(h4::TouchDragModeLabel(false) == "Touch Drag Mode: On");
+  h4::ToggleTouchDragMode();
+  assert(h4::TouchDragModeLabel(false) == "Touch Drag Mode: Off (from the next start)");
+  unsetenv("H4_TOUCH_DRAG_MODE");
+  h4::LoadTouchDragMode(argv[1]);
+  assert(std::string(getenv("H4_TOUCH_DRAG_MODE")) == "0");
+  assert(h4::TouchDragModeLabel(false) == "Touch Drag Mode: Off");
+  setenv("H4_TOUCH_DRAG_MODE", "0", 1);
+  h4::LoadTouchDragMode(argv[1]);
+  assert(h4::TouchDragModeLabel(false).find("overridden in env") != std::string::npos);
+  assert(!TouchDragEnabled(nullptr) && !TouchDragEnabled("") && !TouchDragEnabled("true") &&
+      !TouchDragEnabled("01") && !TouchDragEnabled("0") && TouchDragEnabled("1"));
+  using B = TouchHeldButton;
+  assert(TouchStationaryHold(false, false) == B::Right);
+  assert(TouchStationaryHold(false, true) == B::Right);
+  assert(TouchStationaryHold(true, false) == B::Left);
+  assert(TouchStationaryHold(true, true) == B::Right);  // no bypass of battle confirmation
+  TouchButtonLatch latch;
+  std::vector<std::tuple<B,bool,bool>> events;
+  auto emit = [&](B b, bool down, bool canceled) { events.emplace_back(b, down, canceled); };
+  // Stationary drag -> drop. Repeated hold ticks/release/focus cancellation do not
+  // duplicate a press or a release. The emitted button is identical on each edge.
+  latch.Begin(TouchStationaryHold(true, false), emit);
+  latch.Begin(B::Left, emit);
+  latch.Release(emit);
+  latch.Release(emit);
+  assert((events == std::vector<std::tuple<B,bool,bool>>{{B::Left,true,false},{B::Left,false,false}}));
+  events.clear();
+  // Additional finger cancels a held drag; a two-finger info tap is right.
+  latch.Begin(B::Left, emit);
+  latch.Release(emit, true);
+  latch.Begin(B::Right, emit);
+  latch.Release(emit);
+  assert((events == std::vector<std::tuple<B,bool,bool>>{{B::Left,true,false},{B::Left,false,true},{B::Right,true,false},{B::Right,false,false}}));
+  events.clear();
+  // Default right hold and focus/background cancellation; a new hold may start.
+  latch.Begin(TouchStationaryHold(false, false), emit);
+  latch.Release(emit, true);
+  latch.Begin(B::Left, emit);
+  latch.Release(emit);
+  assert((events == std::vector<std::tuple<B,bool,bool>>{{B::Right,true,false},{B::Right,false,true},{B::Left,true,false},{B::Left,false,false}}));
+
   TouchActionConfirmation c;
   const TouchActionPoint a{42, 1, 100, 100, 50, 50}, nearby{42, 1, 104, 100, 52, 50};
   const TouchActionPoint different{42, 1, 130, 100, 65, 50};
@@ -113,4 +171,5 @@ CPP
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -I"$TMP/src" -I"$ROOT/h4/src" \
   "$TMP/test.cpp" "$ROOT/h4/src/renderer.cpp" -o "$TMP/test"
 "$TMP/test" "$TMP"
-echo "Touch zoom, confirmation, hierarchy and persistence tests passed"
+echo "Touch zoom, confirmation, drag-hold cancellation, hierarchy and persistence tests passed"
+python3 "$ROOT/tests/scripts/test_touch_cancel_menu.py"

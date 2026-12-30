@@ -8,11 +8,23 @@ REVISION=1c90fe3a5dad37d0cca551fc9c8ab66a106ede1e
 
 if [[ -f "$X/src/runtime/dispatch.cpp" ]]; then
   # Bring existing staging trees up to date without replacing local edits.
+  # Drag mode changes context inside the earlier touch-controls patch. If its
+  # complete reverse check succeeds, the predecessor is already incorporated.
+  drag_patch="$ROOT/patches/x86recomp-zzzzzzzzzzzzzzzzzz-touch-drag.patch"
+  cancel_patch="$ROOT/patches/x86recomp-zzzzzzzzzzzzzzzzzzz-touch-cancel.patch"
+  cancel_applied=false
+  if git -C "$X" apply --reverse --check "$cancel_patch" 2>/dev/null; then cancel_applied=true; fi
+  drag_applied=$cancel_applied
+  if git -C "$X" apply --reverse --check "$drag_patch" 2>/dev/null; then drag_applied=true; fi
   for patch in "$ROOT"/patches/x86recomp-zzzzzzzzzzzzz-guest-message-pump.patch \
                "$ROOT"/patches/x86recomp-zzzzzzzzzzzzzz-android-crashes.patch \
                "$ROOT"/patches/x86recomp-zzzzzzzzzzzzzzz-pad-double-click.patch \
                "$ROOT"/patches/x86recomp-zzzzzzzzzzzzzzzz-windows-arm64.patch \
-               "$ROOT"/patches/x86recomp-zzzzzzzzzzzzzzzzz-touch-controls.patch; do
+               "$ROOT"/patches/x86recomp-zzzzzzzzzzzzzzzzz-touch-controls.patch \
+               "$ROOT"/patches/x86recomp-zzzzzzzzzzzzzzzzzz-touch-drag.patch \
+               "$cancel_patch"; do
+    if [[ $drag_applied == true && $patch == *-touch-controls.patch ]]; then continue; fi
+    if [[ $cancel_applied == true && $patch == *-touch-drag.patch ]]; then continue; fi
     if ! git -C "$X" apply --reverse --check "$patch" 2>/dev/null; then
       git -C "$X" apply "$patch"
     fi

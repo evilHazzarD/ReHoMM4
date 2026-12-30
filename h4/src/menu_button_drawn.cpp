@@ -43,6 +43,7 @@ extern char** environ;
 #include <vector>
 
 #include "app_ui/native.h"
+#include "touch_cancel.h"
 #include "app_ui/ui.h"
 #include "filter_notice.h"
 #if !defined(H4_WEB_APP)
@@ -141,6 +142,19 @@ bool ToPicture(float x, float y, int w, int h, float* px, float* py) {
 
 bool OnEvent(void*, SDL_Event* e) {
   std::lock_guard<std::mutex> l(g_mu);
+  if (h4::IsCanceledTouchRelease(*e)) {
+    // Drop a pending activation, but release an already held slider.
+    g_pressed = g_clicked = false;
+    g_released = true;
+    g_drag_x = -1;
+    g_point_ms = 0;
+    g_taken = false;
+    if (g_shown_pic) {
+      const float x = e->button.x, y = e->button.y;
+      g_taken = g_open || (x >= g_hit[0] && x < g_hit[2] && y >= g_hit[1] && y < g_hit[3]);
+    }
+    return true;
+  }
   if (!g_shown_pic) return true;
   if (e->type == SDL_EVENT_MOUSE_MOTION) {
     if (g_open) g_drag_x = e->motion.x;
@@ -938,6 +952,36 @@ void ShowGamepad() {
   g_open = true;
 }
 
+// Keep touch controls together and the primary Settings panel short on small screens.
+void ShowTouchControls() {
+  g_panel.Set(kSettingsW, UiLang(), [](Ui& ui) {
+    ui.Close(ShowSettings);
+    ui.Title(ui.lang() == "uk" ? "Сенсорне керування" : "Touch controls");
+#if defined(__ANDROID__) || defined(H4_DRAWN_IOS)
+    ui.Buttons({{h4::TouchZoomLabel(ui.lang() == "uk"), [] {
+                   h4::NextTouchZoom();
+                   ShowTouchControls();
+                 }}});
+    ui.Buttons({{h4::BattlefieldConfirmationLabel(ui.lang() == "uk"), [] {
+                   h4::ToggleBattlefieldConfirmation();
+                   ShowTouchControls();
+                 }}});
+    ui.Paragraph(ui.lang() == "uk" ?
+        "Перший дотик — наведення, другий поруч — дія на полі бою. Інший дотик, масштабування чи правий клік скасовують підтвердження." :
+        "First tap previews the battlefield pointer; tap the same spot again to act. A different target, pinch or right-click cancels.");
+#endif
+    ui.Buttons({{h4::TouchDragModeLabel(ui.lang() == "uk"), [] {
+                   h4::ToggleTouchDragMode();
+                   ShowTouchControls();
+                 }}});
+    ui.Paragraph(ui.lang() == "uk" ?
+        "Увімкнено: тривалий дотик утримує ліву кнопку для перетягування. Дотик двома пальцями — права кнопка. Підтвердження на полі бою зберігає звичайний правий клік." :
+        "On: hold one finger to keep the left button down for dragging. Two-finger tap still right-clicks. Battlefield confirmation keeps the normal right-button hold.");
+    ui.Buttons({{ui.T("Close"), ShowSettings}});
+  });
+  g_open = true;
+}
+
 void ShowSettings() {
   g_panel.Set(kSettingsW, UiLang(), [](Ui& ui) {
     ui.Close(Close);
@@ -1019,19 +1063,7 @@ void ShowSettings() {
       });
     }
 #endif
-#if defined(__ANDROID__) || defined(H4_DRAWN_IOS)
-    ui.Buttons({{h4::TouchZoomLabel(ui.lang() == "uk"), [] {
-                   h4::NextTouchZoom();
-                   ShowSettings();
-                 }}});
-    ui.Buttons({{h4::BattlefieldConfirmationLabel(ui.lang() == "uk"), [] {
-                   h4::ToggleBattlefieldConfirmation();
-                   ShowSettings();
-                 }}});
-    ui.Paragraph(ui.lang() == "uk" ?
-        "Перший дотик — наведення, другий поруч — дія на полі бою. Інший дотик, масштабування чи правий клік скасовують підтвердження." :
-        "First tap previews the battlefield pointer; tap the same spot again to act. A different target, pinch or right-click cancels.");
-#endif
+    ui.LabelButton(ui.lang() == "uk" ? "Сенсорне керування" : "Touch controls", ui.T("Set up"), ShowTouchControls);
     ui.Check(ui.T("Skip the intro movies (from the next start)"), h4::SkipIntro(),
              [] { h4::SetSkipIntro(!h4::SkipIntro()); });
 #if defined(H4_SYNC_HELP)
@@ -1155,7 +1187,8 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
     tested = true;
     if (const char* t = std::getenv("H4_TEST_SETTINGS")) {
       const std::string p = t;
-      if (p == "diagnostics") ShowDiagnostics();
+      if (p == "touch") ShowTouchControls();
+      else if (p == "diagnostics") ShowDiagnostics();
       else if (p == "gamepad") ShowGamepad();
       else if (p == "whatsnew") ShowWhatsNew();
 #if defined(H4_NATIVE_SYNC)

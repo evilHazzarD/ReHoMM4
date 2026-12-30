@@ -1,0 +1,99 @@
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -487,7 +487,7 @@
+ bool (*g_app_input_hook)(const SDL_Event&) = nullptr;
+ uint64_t (*g_touch_action_target)(int, int) = nullptr;
+ 
+-void HandleSdlEvent(const SDL_Event& e) {
++void HandleSdlEvent(const SDL_Event& e, bool* held_taken = nullptr) {
+   switch (e.type) {
+     case SDL_EVENT_MOUSE_MOTION:
+     case SDL_EVENT_MOUSE_BUTTON_DOWN:
+@@ -496,7 +496,13 @@
+     case SDL_EVENT_KEY_DOWN:
+     case SDL_EVENT_KEY_UP:
+     case SDL_EVENT_TEXT_INPUT:
+-      if (g_app_input_hook && g_app_input_hook(e)) return;
++      {
++        const bool taken = g_app_input_hook && g_app_input_hook(e);
++        // A held synthetic button's release belongs to the receiver of its down,
++        // even after a focus change or after dragging outside the overlay.
++        if (held_taken && e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) *held_taken = taken;
++        if (held_taken ? *held_taken : taken) return;
++      }
+       break;
+     default:
+       break;
+@@ -1408,11 +1414,23 @@
+   Deliver(e);
+ }
+ 
+-void EmitHeld(TouchHeldButton button, bool down) {
+-  Button(button == TouchHeldButton::Left ? SDL_BUTTON_LEFT : SDL_BUTTON_RIGHT, down);
+-}
+-
+-void ReleaseHeld() { g_touch_button.Release(EmitHeld); }
++bool g_held_taken = false;
++void EmitHeld(TouchHeldButton button, bool down, bool canceled) {
++  SDL_Event e{};
++  e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
++  e.button.windowID = g_window;
++  e.button.button = button == TouchHeldButton::Left ? SDL_BUTTON_LEFT : SDL_BUTTON_RIGHT;
++  e.button.down = down;
++  e.button.clicks = canceled ? 0 : 1;
++  // SDL reserves TOUCH_MOUSEID. Only our directly delivered held cancellation
++  // uses it with clicks=0; DeliverHostEvent filters SDL's duplicate touch mouse events.
++  e.button.which = canceled ? SDL_TOUCH_MOUSEID : 0;
++  e.button.x = g_synth_px;
++  e.button.y = g_synth_py;
++  HandleSdlEvent(e, &g_held_taken);
++}
++
++void ReleaseHeld(bool canceled = false) { g_touch_button.Release(EmitHeld, canceled); }
+ 
+ void Key(SDL_Scancode sc, bool down) {
+   SDL_Event e{};
+@@ -1438,7 +1456,7 @@
+   // window that owns this touch sequence, not a newly selected pad window.
+   const SDL_WindowID previous = g_window;
+   if (g_touch_window) g_window = g_touch_window;
+-  ReleaseHeld();
++  ReleaseHeld(true);
+   HoldKey(&g_held_h, SDL_SCANCODE_UNKNOWN);
+   HoldKey(&g_held_v, SDL_SCANCODE_UNKNOWN);
+   CancelActionConfirmation();
+@@ -1593,7 +1611,7 @@
+     } else {
+       CancelActionConfirmation();
+       g_max_fingers = std::max(g_max_fingers, int(g_fingers.size()));
+-      if (g_mode == Mode::Drag || g_mode == Mode::Right) ReleaseHeld();
++      if (g_mode == Mode::Drag || g_mode == Mode::Right) ReleaseHeld(true);
+       // (a finger held for the right button, or a drag, first: not a tap)
+       if (g_mode != Mode::Multi) g_multi_moved = g_mode != Mode::Pending;
+       g_mode = Mode::Multi;
+--- a/src/runtime/hle/touch_drag.h
++++ b/src/runtime/hle/touch_drag.h
+@@ -19,19 +19,19 @@
+   template <class Emit>
+   void Begin(TouchHeldButton button, Emit&& emit) {
+     if (button == button_) return;
+-    Release(emit);
++    Release(emit, true);
+     if (button != TouchHeldButton::None) {
+       button_ = button;
+-      emit(button_, true);
++      emit(button_, true, false);
+     }
+   }
+ 
+   template <class Emit>
+-  void Release(Emit&& emit) {
++  void Release(Emit&& emit, bool canceled = false) {
+     if (button_ == TouchHeldButton::None) return;
+     const auto released = button_;
+     button_ = TouchHeldButton::None;
+-    emit(released, false);
++    emit(released, false, canceled);
+   }
+  private:
+   TouchHeldButton button_ = TouchHeldButton::None;

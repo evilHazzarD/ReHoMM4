@@ -191,12 +191,19 @@ plus `H4_INSTALL_AUTO` / `--install-auto=files|gog` to press a button at start;
 |---|---|
 | Tap | left click |
 | Double tap (within ½ s, the second tap near the first) | double click, on the first tap's spot |
-| Touch and hold (0.3 s) | right button, held until you lift the finger (the game's info pop-ups) |
+| Touch and hold (0.3 s) | right button by default; left button while Touch Drag Mode is on (see below) |
 | Two-finger tap | right click on the first finger's spot; the info pop-up stays until the next touch, which only closes it |
 | Touch, then drag | left-button drag |
 | Pinch | zooms the picture (up to 3x) around your fingers; pinch out to see everything again |
 | Two-finger drag | zoomed: moves the zoomed view, and scrolls the adventure map past its edge; not zoomed: arrow keys, scrolls the adventure map |
 | Three-finger tap | shows or hides the on-screen keyboard (hot keys, save names) |
+
+Settings → **Touch controls → Touch Drag Mode** (off by default; applies on the next launch).
+With it on, hold one finger for 0.3 s over an artifact or army slot, then drag while still touching;
+release to drop. Two-finger tap still gives the right-click info popup. If two-tap battlefield
+confirmation is enabled, holding on its recognised battlefield remains a right-click, so it does not
+bypass confirmation. A normal immediate drag, tap, double-tap and pinch are unchanged.
+`player/env` can override it with `H4_TOUCH_DRAG_MODE=1` (0 disables it).
 
 A mouse, trackpad or keyboard connected to the device works as on the Mac.
 

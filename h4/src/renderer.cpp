@@ -6,10 +6,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
 
 #include "filter_notice.h"
 #include "runtime/hle/touch_zoom.h"
+#include "runtime/hle/touch_drag.h"
 #include "ui_text.h"
 
 #if defined(_WIN32)
@@ -33,6 +36,8 @@ int g_zoom_saved = 3, g_zoom_running = 3;
 bool g_zoom_override = false;
 std::string g_confirm_path;
 bool g_confirm_saved = false, g_confirm_running = false, g_confirm_override = false;
+std::string g_drag_path;
+bool g_drag_saved = false, g_drag_running = false, g_drag_override = false;
 
 
 
@@ -123,6 +128,59 @@ void ToggleBattlefieldConfirmation() {
       g_confirm_saved = !g_confirm_saved;
     else std::remove(tmp.c_str());
   }
+}
+
+namespace {
+std::filesystem::path DragPreferencePath(const std::string& path) {
+#if defined(_WIN32) && defined(__cpp_char8_t)
+  return std::filesystem::path(std::u8string(path.begin(), path.end()));
+#elif defined(_WIN32)
+  return std::filesystem::u8path(path);
+#else
+  return std::filesystem::path(path);
+#endif
+}
+}
+
+void LoadTouchDragMode(const std::string& data_dir) {
+  std::lock_guard<std::mutex> l(g_mu);
+  g_drag_path = data_dir + "/touch_drag_mode";
+  char saved[16] = {};
+  std::ifstream in(DragPreferencePath(g_drag_path), std::ios::binary);
+  if (in) {
+    in.read(saved, sizeof saved - 1);
+    // The preference is a single byte; reject malformed or extra data.
+    g_drag_saved = in.gcount() == 1 && recomp::TouchDragEnabled(saved);
+  } else {
+    g_drag_saved = false;
+  }
+  const char* existing = std::getenv("H4_TOUCH_DRAG_MODE");
+  g_drag_override = existing != nullptr;
+  g_drag_running = g_drag_override ? recomp::TouchDragEnabled(existing) : g_drag_saved;
+  if (!g_drag_override) setenv("H4_TOUCH_DRAG_MODE", g_drag_saved ? "1" : "0", 0);
+}
+
+std::string TouchDragModeLabel(bool uk) {
+  std::lock_guard<std::mutex> l(g_mu);
+  std::string label = uk ? "Режим перетягування: " : "Touch Drag Mode: ";
+  label += g_drag_saved ? (uk ? "Увімкнено" : "On") : (uk ? "Вимкнено" : "Off");
+  if (g_drag_override) label += uk ? " (перевизначено в env)" : " (overridden in env)";
+  else if (g_drag_saved != g_drag_running) label += uk ? " (з наступного запуску)" : " (from the next start)";
+  return label;
+}
+
+void ToggleTouchDragMode() {
+  std::lock_guard<std::mutex> l(g_mu);
+  if (g_drag_path.empty()) return;
+  const auto dst = DragPreferencePath(g_drag_path);
+  const auto tmp = DragPreferencePath(g_drag_path + ".tmp");
+  std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+  out.put(g_drag_saved ? '0' : '1');
+  out.close();
+  std::error_code ec;
+  if (out) std::filesystem::rename(tmp, dst, ec);
+  if (out && !ec) g_drag_saved = !g_drag_saved;
+  else std::filesystem::remove(tmp, ec);
 }
 
 void LoadRenderer(const std::string& data_dir) {
