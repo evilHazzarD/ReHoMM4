@@ -29,6 +29,8 @@ V="${1:-}"; MODE="${2:-}"
 [[ "$(tr -d ' \n' < VERSION)" == "$V" ]] || die "VERSION says $(cat VERSION), not $V: change it, commit, run again"
 NOTES="$(awk -v v="$V" '$0 == "## " v {on=1; next} /^## / && on {exit} on' CHANGELOG.md)"
 [[ -n "${NOTES//[[:space:]]/}" ]] || die "CHANGELOG.md has no section \"## $V\""
+# No tables in the notes (GitHub lists the files itself; the devices are in the README).
+! grep -q '^|' <<<"$NOTES" || die "CHANGELOG.md's section \"## $V\" has a table: release notes have none"
 # H4_RELEASE_DIRTY=1: try it on uncommitted changes (never with --draft).
 if [[ -n "$(git status --porcelain)" ]]; then
   [[ "${H4_RELEASE_DIRTY:-}" == 1 && "$MODE" != --draft ]] ||
@@ -56,6 +58,7 @@ TARGETS=(
   "ios          HeroesIV-ios.ipa               reHoMM4-v$V-ios.ipa"
   "android      HeroesIV-android_arm64.apk     reHoMM4-v$V-android_arm64.apk"
   "windows-x86_64 HeroesIV-windows-x86_64.zip reHoMM4-v$V-windows-x86_64.zip"
+  "windows-arm64 HeroesIV-windows-arm64.zip   reHoMM4-v$V-windows-arm64.zip"
   "linux-x86_64 HeroesIV-linux-x86_64.tar.gz   reHoMM4-v$V-linux-x86_64.tar.gz"
   "linux-arm64  HeroesIV-linux-arm64.tar.gz    reHoMM4-v$V-linux-arm64.tar.gz"
   "switch       ReHoMM4.nro                    reHoMM4-v$V-switch.nro"
@@ -95,7 +98,7 @@ EXTRA=("$OUT/HOMM4-extra-assets.zip")
 fi
 
 say "Checking"
-WIN=(); for f in "$OUT"/*-windows-x86_64.zip; do [[ -f "$f" ]] && WIN+=("$f"); done  # (when built)
+WIN=(); for f in "$OUT"/*-windows-x86_64.zip "$OUT"/*-windows-arm64.zip; do [[ -f "$f" ]] && WIN+=("$f"); done  # (when built)
 # The APK must be signed with the release key (platforms/android/app/build.gradle), or it will not
 # install over the old version.
 apksigner="$(ls -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)"
@@ -116,7 +119,7 @@ tar -xzf "$OUT/reHoMM4-v$V-linux-arm64.tar.gz" -C "$T/linux-arm64"
 for f in "$OUT"/*.dmg "$OUT"/*.ipa "$OUT"/*.apk "$OUT"/*-web.zip ${WIN[@]+"${WIN[@]}"}; do
   case "$f" in
     *.dmg) bash tools/release/release_check.sh "$f" 2>/dev/null ;;
-    *-windows-x86_64.zip) bash tools/release/release_check.sh "$f" | sed "s#$OUT/##" ;;  # (its name: the exe allowed)
+    *-windows-x86_64.zip|*-windows-arm64.zip) bash tools/release/release_check.sh "$f" | sed "s#$OUT/##" ;;  # (its name: the exe allowed)
     *) cp "$f" "$T/a.zip"; bash tools/release/release_check.sh "$T/a.zip" | sed "s#$T/a.zip#${f##*/}#"; rm "$T/a.zip" ;;
   esac
 done

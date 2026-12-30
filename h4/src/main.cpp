@@ -13,6 +13,7 @@
 // Without one, the in-app installer (install/installer.h) puts it there.
 
 #include <dirent.h>
+#include <cerrno>
 #include <sys/stat.h>
 
 #include <cstdio>
@@ -49,11 +50,16 @@ static int mkdir(const char* path, int) { return _mkdir(path); }
 #if defined(H4_SWITCH_APP)
 #include <switch.h>
 #endif
+#if defined(H4_WEB_APP)
+#include <emscripten.h>
+#endif
 
 #if defined(H4_MOBILE)
 #include "filter_notice.h"
 #include "renderer.h"
+#include "ui_text.h"
 #include "install/installer.h"
+#include "install/platform.h"
 #include "intro.h"
 #include "window_mode.h"
 #include "pad_config.h"
@@ -77,6 +83,13 @@ bool AndroidSafeAreaMargin(float* fraction);  // menu_button_android.cpp: the ca
 }
 #endif
 
+#if defined(H4_SWITCH_APP)
+namespace h4 {
+// In the hands (not in the dock): resolution.cpp follows a change while the game runs.
+bool SwitchHandheld() { return appletGetOperationMode() == AppletOperationMode_Handheld; }
+}  // namespace h4
+#endif
+
 namespace {
 
 bool IsDir(const std::string& p) {
@@ -87,6 +100,15 @@ bool IsDir(const std::string& p) {
 bool IsFile(const std::string& p) {
   struct stat st;
   return stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+
+// For the log: what is at `p` ("folder", "file, N bytes", or why there is nothing).
+[[maybe_unused]] std::string WhatIs(const std::string& p) {
+  struct stat st;
+  if (stat(p.c_str(), &st) != 0) return std::string("nothing (") + std::strerror(errno) + ")";
+  if (S_ISDIR(st.st_mode)) return "folder";
+  if (S_ISREG(st.st_mode)) return "file, " + std::to_string((long long)st.st_size) + " bytes";
+  return "something else (mode " + std::to_string(unsigned(st.st_mode)) + ")";
 }
 
 #if defined(H4_WINDOWS_APP)
@@ -223,7 +245,7 @@ void ChooseLanguage(const std::string& game, const std::string& data) {
   }
   if (IsFile(data + "/uk.h4p")) all.push_back(data + "/uk.h4p");
   auto downloaded = [&](const h4::LanguageInfo& l) {
-    return packs + "/" + l.code + "-" + l.sha256.substr(0, 12) + ".h4p";
+    return h4::DownloadedPack(data, l);
   };
   std::string lang = "en";
   if (FILE* f = std::fopen(saved_path.c_str(), "r")) {
@@ -247,7 +269,7 @@ void ChooseLanguage(const std::string& game, const std::string& data) {
         patch = downloaded(info);
         all.push_back(patch);
       } else if (why != "cancelled") {
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Heroes IV",
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "ReHoMM4",
                                  ("The " + info.english + " translation could not be downloaded (" + why +
                                   "). The game starts in English; choose " + info.name +
                                   " in the main menu to try again.").c_str(),
@@ -278,7 +300,7 @@ void ChooseLanguage(const std::string& game, const std::string& data) {
   } else {
     std::printf("h4: language %s not set: %s\n", lang.c_str(), err.c_str());
     if (lang != "en")
-      SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Heroes IV",
+      SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "ReHoMM4",
                                ("The " + info.english + " translation cannot be applied: " + err +
                                 ". The game starts in English.").c_str(), nullptr);
     lang = "en";
@@ -331,7 +353,9 @@ void MobileDirs(std::string* user_files, std::string* data) {
   *user_files = (xdg && *xdg ? std::string(xdg) : std::string(home ? home : ".") + "/.local/share") +
                 "/ReHoMM4";
 #endif
+#if !defined(H4_WINDOWS_APP)
   *data = *user_files + "/player";
+#endif
 #elif defined(__ANDROID__)
   // The app's external files dir: adb push/pull reach it (a release build's internal storage is
   // closed to adb), and it is removed with the app like the internal one.
@@ -369,10 +393,23 @@ std::string MobileSetup() {
     dup2(fd, 2);
     close(fd);
   }
+#if defined(__EMSCRIPTEN__)
+  // Every line at once (a file is otherwise written in blocks): a game that hangs in the browser
+  // leaves its last lines in the log.
+  setvbuf(stdout, nullptr, _IOLBF, 0);
+  setvbuf(stderr, nullptr, _IOLBF, 0);
+#endif
 #if defined(H4_SWITCH_APP)
   // Every line on the card at once: a crash there leaves no other trace.
   setvbuf(stdout, nullptr, _IOLBF, 0);
   setvbuf(stderr, nullptr, _IOLBF, 0);
+  // Where it starts (the first lines of a report): the console's mode and what the card has.
+  std::printf("h4: ReHoMM4 %s, applet type %d, %s\n", H4_VERSION_STRING, int(appletGetAppletType()),
+              appletGetOperationMode() == AppletOperationMode_Handheld ? "handheld" : "docked");
+  std::printf("h4: log %s (%s)\n", log.c_str(), fd >= 0 ? "written" : std::strerror(errno));
+  for (const std::string& p : {std::string("sdmc:/switch"), files, files + "/game", files + "/game/heroes4.exe",
+                               files + "/game/Data", files + "/game/Data/heroes4.h4r", data})
+    std::printf("h4: %s: %s\n", p.c_str(), WhatIs(p).c_str());
 #endif
   // Testing on a device whose environment cannot be set (a phone): <player>/env, one KEY=VALUE a
   // line (H4_GFX=soft, H4_FPS_REPORT=5...), read before anything looks at them.
@@ -389,29 +426,28 @@ std::string MobileSetup() {
     std::fclose(f);
   }
   h4::LoadSkipIntro(data + "/skip_intro");
-#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IOS)
+  h4::LoadUiLanguageChoice(data);  // the interface's language, if not the game's (ui_text.h)
+#if defined(__ANDROID__) || defined(__APPLE__)
   h4::LoadRenderer(data);  // before the graphics device is made
 #endif
-  // The layout when none is chosen: 800x600 on phones (in their browsers too), 1024x768 on
-  // the big iPhones (Plus, Pro Max), Android tablets and the iPad mini, 1280x1024 on the other iPads and on desktops with room for it (else 1024x768); the Switch 800x600 in the
-  // hands and 1024x768 on the TV, each kept apart.
+  // The layout when none is chosen: 1024x768 on phones and tablets (in their browsers too),
+  // 1280x1024 on desktops whose screen has the pixels for it (else 1024x768); the Switch 800x600
+  // in the hands and 1024x768 on the TV (one saved choice for both).
 #if defined(__ANDROID__)
-  h4::LoadLayout(data, h4::AndroidSmallScreen() ? "800" : "1024");
+  h4::LoadLayout(data, "1024");
 #elif defined(__APPLE__) && TARGET_OS_IOS
-  h4::LoadLayout(data, h4::IosPhone() ? (h4::IosBigPhone() ? "1024" : "800") : h4::IosIpadMini() ? "1024" : "1280");
+  h4::LoadLayout(data, "1024");
 #elif defined(H4_SWITCH_APP)
-  if (h4::SwitchHandheld())
-    h4::LoadLayout(data, "800", "layout_handheld");
-  else
-    h4::LoadLayout(data, "1024", "layout_docked");
+  // (one saved choice for both modes: the layout does not change when the console is docked or
+  // taken out, only the default differs)
+  h4::LoadLayout(data, h4::SwitchHandheld() ? "800" : "1024");
 #elif defined(H4_WEB_APP)
   {
     const int kind = MAIN_THREAD_EM_ASM_INT({
-      const touch = matchMedia('(pointer: coarse)').matches;
-      const short_side = Math.min(screen.width, screen.height);
-      return touch && short_side < 600 ? 0 : touch ? 1 : 2;  // a phone, a tablet, a computer
+      return matchMedia('(pointer: coarse)').matches ? 1 : 2;  // a phone or tablet, a computer
     });
-    h4::LoadLayout(data, kind == 0 ? "800" : kind == 1 ? "1024" : "desktop");
+    // (a computer: 1280x1024, as it always was; the window is scaled to the page anyway)
+    h4::LoadLayout(data, kind == 1 ? "1024" : "1280");
   }
 #else  // the desktop apps
   h4::LoadLayout(data, "desktop");
@@ -454,6 +490,12 @@ std::string MobileSetup() {
   }
 #endif
   setenv("H4_SIDE_PANELS_FILE", (data + "/side-panels.txt").c_str(), 0);
+  // H4_SIDE_PANELS (black, wings) with no setting yet: the browser page's choice of older versions
+  // (or its default, black), kept as the setting.
+  if (const char* sp = std::getenv("H4_SIDE_PANELS"); sp && *sp) {
+    if (FILE* f = std::fopen(h4::SidePanelsPath(), "r")) std::fclose(f);
+    else h4::SaveBlackSidePanels(std::strcmp(sp, "black") == 0);
+  }
   // The player's own wings/ folder first, else the app's.
   if (IsDir(files + "/wings")) setenv("H4_WINGS_DIR", (files + "/wings").c_str(), 0);
   else if (const std::string w = AppWings(); !w.empty()) setenv("H4_WINGS_DIR", w.c_str(), 0);
@@ -476,6 +518,9 @@ std::string MobileSetup() {
     if (!d.empty() && IsDir(files + "/" + d)) {
       return use_game(files + "/" + d);
     }
+#if defined(H4_SWITCH_APP)
+    if (!d.empty()) std::printf("h4: looked for the game in %s/%s: %s\n", files.c_str(), d.c_str(), WhatIs(files + "/" + d).c_str());
+#endif
   }
   std::string install_files = files;
 #if defined(H4_WINDOWS_APP)
@@ -487,7 +532,17 @@ std::string MobileSetup() {
       if (!d.empty() && IsDir(install_files + "/" + d)) return use_game(install_files + "/" + d);
   }
 #endif
-  // No game yet: the in-app installer (GOG.com download or GOG's offline installer).
+  // No game yet: the in-app installer (GOG.com download or GOG's offline installer). Where it
+  // was looked for, and what is there, in the log (a device's card: the folder named otherwise).
+  std::printf("h4: no game in %s/game; %s holds:", files.c_str(), files.c_str());
+  if (DIR* d = opendir(files.c_str())) {
+    while (const dirent* e = readdir(d))
+      if (std::strcmp(e->d_name, ".") && std::strcmp(e->d_name, "..")) std::printf(" %s", e->d_name);
+    closedir(d);
+  } else {
+    std::printf(" (cannot be read: %s)", std::strerror(errno));
+  }
+  std::printf("\n");
   std::fflush(stdout);
   const std::string installed = h4::install::RunInstaller(install_files, g_install_auto);
   if (!installed.empty()) {
@@ -505,7 +560,38 @@ void KeepStartArgs(int argc, char** argv);
 }
 #endif
 
+#include "runtime/hle/user32_window.h"
+
+namespace recomp::gen {
+void RefreshRandomMapOverlay(Ctx&);
+}
+
+#ifdef H4_DIRECTPLAY
+namespace recomp::hle {
+void EnableDirectPlay();
+void PumpDirectPlay(Ctx&);
+}
+#endif
+
 int main(int argc, char** argv) {
+#ifdef H4_DIRECTPLAY
+  const char* directplay_env = std::getenv("H4_DIRECTPLAY");
+  bool directplay = !directplay_env || std::strcmp(directplay_env, "0") != 0;
+  for (int i = 1; i < argc && std::strcmp(argv[i], "--") != 0; ++i) {
+    if (std::strcmp(argv[i], "--directplay") != 0) continue;
+    directplay = true;
+    for (int j = i; j < argc; ++j) argv[j] = argv[j + 1];
+    --argc;
+    --i;
+  }
+  if (directplay) recomp::hle::EnableDirectPlay();
+#endif
+  recomp::SetGuestMessagePumpHook([](recomp::Ctx& c) {
+#ifdef H4_DIRECTPLAY
+    recomp::hle::PumpDirectPlay(c);
+#endif
+    recomp::gen::RefreshRandomMapOverlay(c);
+  });
 #if defined(H4_DESKTOP_APP) && !defined(H4_WINDOWS_APP)
   h4::KeepStartArgs(argc, argv);  // for RestartApp (menu_button.h)
 #endif
@@ -515,6 +601,14 @@ int main(int argc, char** argv) {
 #endif
   std::string game_dir, game_args;
   if (const char* e = std::getenv("H4_GAME_DIR")) game_dir = e;
+#if defined(__ANDROID__)
+  // The Java side (HttpGet, the file picker, ...): looked up here, on SDL's main thread, which
+  // can see the app's classes; the installer did it only when it ran, so with the game already
+  // installed the settings' network calls (What's new, the update check) had none.
+  h4::install::PlatformInit();
+#elif defined(H4_SWITCH_APP)
+  h4::install::PlatformInit();
+#endif
 #if defined(H4_MOBILE)
   // Testing the installer on a device: --install-auto=files|gog presses that button (folder:<path>:
   // that folder as the installed game picked; files-fd:
@@ -584,6 +678,10 @@ int main(int argc, char** argv) {
   // (smooth.cpp) is updated at most every 16 ms, so faster only costs GPU
   // work and battery. H4_MAX_FPS=0 shows every refresh.
   game.max_frame_rate = 60;
+#if H4_WEB_DYNAMIC
+  extern bool h4_prepare_dynamic_game(const char* path);
+  if (!h4_prepare_dynamic_game(exe.c_str())) return 2;
+#endif
   return recomp::RunProcess(game, exe, game_dir, game_args);
 }
 

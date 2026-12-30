@@ -1,10 +1,15 @@
 #include "install/installer.h"
 
 #include <SDL3/SDL.h>
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+#endif
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+
+#include <cstdlib>
 #if defined(_WIN32)
 #ifndef O_CLOEXEC
 #define O_CLOEXEC 0
@@ -30,6 +35,7 @@ static int setenv(const char* name, const char* value, int overwrite) {
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "install/gog.h"
@@ -76,6 +82,19 @@ struct Ui {
       safe = {sa.x * d, sa.y * d, sa.w * d, sa.h * d};
     else
       safe = {0, 0, w, h};
+#if defined(__EMSCRIPTEN__)
+    {
+      // SDL has no safe area in the browser, and the page covers the whole screen
+      // (viewport-fit=cover): a phone on its side has the notch over the canvas. The page's
+      // env(safe-area-inset-*) past the canvas's own edges, in its pixels.
+      float inset[4] = {};  // left, right, top, bottom (web_pre.js)
+      for (int side = 0; side < 4; side++)
+        inset[side] = float(MAIN_THREAD_EM_ASM_DOUBLE({ return Module.h4SafeInset ? Module.h4SafeInset($0) : 0; }, side));
+      const float l = std::max(inset[0], safe.x), t = std::max(inset[2], safe.y);
+      const float r = std::min(w - inset[1], safe.x + safe.w), b = std::min(h - inset[3], safe.y + safe.h);
+      if (r > l && b > t) safe = {l, t, r - l, b - t};
+    }
+#endif
     // Text about 10 points high whatever the screen's density, but at least 40 columns across
     // (a phone held upright).
     const float scale = SDL_GetWindowDisplayScale(win) > 0 ? SDL_GetWindowDisplayScale(win) : d;
@@ -86,7 +105,10 @@ struct Ui {
     s = std::max(2.0f, std::round(h / 360.0f));
     if (safe.w > 64 * Ch()) safe = {safe.x + (safe.w - 64 * Ch()) / 2, safe.y, 64 * Ch(), safe.h};
 #else
-    s = std::max(2.0f, std::min(std::round(10.0f * scale / 8.0f), std::floor(safe.w / (42 * 8.0f))));
+    // ...and at least 34 lines down (a phone on its side: the menu's buttons in sight). The
+    // largest scale that fits both, if smaller; at least 2 where 2 fits (else 1).
+    const float fit = std::max(1.0f, std::floor(std::min(safe.w / (42 * 8.0f), safe.h / (34 * 8.0f))));
+    s = std::max(std::min(2.0f, fit), std::min(std::round(10.0f * scale / 8.0f), fit));
 #endif
     const float m = 1.5f * Ch();
     safe = {safe.x + m, safe.y + m, safe.w - 2 * m, safe.h - 2 * m};
@@ -172,7 +194,7 @@ SDL_Window* CreateUiWindow() {
   w = 1280, h = 720;
   if (const SDL_DisplayMode* m = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay())) w = m->w, h = m->h;
 #endif
-  return SDL_CreateWindow("Heroes IV", w, h,
+  return SDL_CreateWindow("ReHoMM4", w, h,
                           SDL_WINDOW_FULLSCREEN | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE | kGlWindow);
 }
 
@@ -196,8 +218,15 @@ class Installer {
     // This screen turns with the device (the game's window is landscape only: main.cpp).
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight Portrait PortraitUpsideDown");
     ui_.win = CreateUiWindow();
+    if (!ui_.win) fprintf(stderr, "installer: SDL_CreateWindow: %s\n", SDL_GetError());
     ui_.ren = ui_.win ? SDL_CreateRenderer(ui_.win, nullptr) : nullptr;
     if (!ui_.ren) {
+      // What SDL had to draw with (a report from a device: the video driver, its renderers).
+      std::string drivers;
+      for (int i = 0; i < SDL_GetNumRenderDrivers(); i++) drivers += std::string(" ") + SDL_GetRenderDriver(i);
+      const char* video = SDL_GetCurrentVideoDriver();
+      fprintf(stderr, "installer: video driver %s, render drivers:%s\n", video ? video : "(none)",
+              drivers.empty() ? " (none)" : drivers.c_str());
       fprintf(stderr, "installer: no window: %s\n", SDL_GetError());
       if (ui_.win) SDL_DestroyWindow(ui_.win);
       SDL_QuitSubSystem(SDL_INIT_VIDEO);
@@ -254,7 +283,9 @@ class Installer {
   void OnPress(int id) {
     if (!id) return;
     if (id == kQuit) {  // an unfinished job stops (Run: cancelled, joined); a download continues next time
-      fprintf(stderr, "installer: closed\n");
+      fprintf(stderr, "installer: closed (%s)\n",
+              screen_ == Screen::Menu ? "at the menu" : screen_ == Screen::Picking ? "waiting for picked files"
+              : screen_ == Screen::Busy ? "while busy" : screen_ == Screen::Error ? "at an error" : "elsewhere");
       quit_ = true;
       return;
     }
@@ -534,14 +565,55 @@ class Installer {
         if (out && fclose(out) != 0) ok = false;
         if (!ok) return *error = "Could not copy " + rel + " (is there space left?).", false;
       }
-      return CheckExe(Unpack(), t, error);
+      // A German, French, Italian or Spanish install (by its heroes4.exe): played in its language.
+      std::string lang;
+      if (!CheckExe(Unpack(), t, error, &lang)) return false;
+      if (!lang.empty()) {
+        fprintf(stderr, "installer: the game in %s\n", lang.c_str());
+        if (FILE* f = fopen((Unpack() + "/" + kGameLanguage).c_str(), "w")) {
+          fputs(lang.c_str(), f);
+          fclose(f);
+        }
+      }
+      return true;
     }, Unpack());
   }
 
-  // heroes4.exe in `dir` is the English GOG 3.0 one: the app's code is made from it, and the game
-  // loads its data sections from the file (the data of another language works with it).
-  static bool CheckExe(const std::string& dir, Task* t, std::string* error) {
+  // GOG's German, French, Italian and Spanish heroes4.exe of the same build (3.0 win11 GOG 0.2):
+  // the English one but for the PE header and bytes after a ret that no code reaches (none in the
+  // lifted code; their .rdata and .data the same), so they run the app's code as it is. The Polish
+  // one is another build (other addresses) and is not among them.
+  static constexpr std::pair<const char*, const char*> kExeAliases[] = {
+      {"b171788633a63c38e28016b379ae97e033c880d259a5103fd006adcfcd4e4c57", "de"},
+      {"a6f8d14af6add9e630addd37df29a7803f074f88fbc58a744817ae860cfa5701", "fr"},
+      {"6a3c699d2d3d6e96d8f6fdc9c17fde6e03126a3073d1b7a754cb51bd5b32a023", "it"},
+      {"bfc9eb079fbc3c74c879a9e90486479970f2a7cd450a6adad31ca12372809e93", "es"},
+  };
+
+  // heroes4.exe in `dir` is the English GOG 3.0 one or one of its aliases (kExeAliases): the app's
+  // code is made from it, and the game loads its data sections from the file (the data of another
+  // language works with it). `lang`: "" for the English one, else the alias's language.
+  // GOG's German installer (and an installed game folder) can name it "Heroes4.exe": on a file system
+  // that tells case apart (the browser's, Linux, Android) the app then finds no heroes4.exe. That name
+  // in any case becomes "heroes4.exe", the one the app and the game open.
+  static void LowercaseExeName(const std::string& dir) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (fs::exists(dir + "/heroes4.exe", ec)) return;
+    for (const auto& e : fs::directory_iterator(dir, ec)) {
+      std::string name = e.path().filename().string();
+      std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return std::tolower(c); });
+      if (name != "heroes4.exe") continue;
+      fs::rename(e.path(), dir + "/heroes4.exe", ec);
+      fprintf(stderr, "installer: %s renamed to heroes4.exe%s\n", e.path().filename().string().c_str(),
+              ec ? " (failed)" : "");
+      return;
+    }
+  }
+
+  static bool CheckExe(const std::string& dir, Task* t, std::string* error, std::string* lang = nullptr) {
     t->SetPhase("Checking heroes4.exe");
+    LowercaseExeName(dir);
     const ManifestFile* exe = FindInManifest("heroes4.exe");
     Sha256 h;
     std::vector<char> buf(1 << 20);
@@ -549,13 +621,18 @@ class Installer {
       for (size_t n; (n = fread(buf.data(), 1, buf.size(), f)) > 0;) h.Update(buf.data(), n);
       fclose(f);
     }
-    if (!exe || h.HexDigest() != exe->sha256) {
-      *error = "This heroes4.exe is not the one of GOG's English Heroes IV: Complete 3.0, which the app "
-               "is made for. Other versions do not work (a translated game's data does: only its "
-               "heroes4.exe must be the English one).";
-      return false;
-    }
-    return true;
+    const std::string got = h.HexDigest();
+    if (lang) lang->clear();
+    if (exe && got == exe->sha256) return true;
+    for (const auto& [sha, code] : kExeAliases)
+      if (got == sha) {
+        if (lang) *lang = code;
+        return true;
+      }
+    *error = "This heroes4.exe is not one of GOG's Heroes IV: Complete 3.0 (win11 GOG 0.2) in English, "
+             "German, French, Italian or Spanish, which the app is made for. Other versions do not "
+             "work (another language's data does: then only heroes4.exe must be one of those).";
+    return false;
   }
 
   // A GOG installer in any language: its data with the English heroes4.exe (the one it has, if it is
@@ -569,27 +646,26 @@ class Installer {
       RemoveTree(Unpack());  // an earlier, unfinished unpack (can take a while)
       if (!EnoughSpace(Unpack(), error)) return false;
       if (!inno::Extract(exe, bin, ScratchDir() + "/installer-links", Unpack(), t, error)) return false;
-      std::string exe_error;
-      if (!CheckExe(Unpack(), t, &exe_error)) {
+      std::string exe_error, exe_lang;
+      if (!CheckExe(Unpack(), t, &exe_error, &exe_lang)) {
         if (english.path.empty() || !CopyFile(english.path, Unpack() + "/heroes4.exe")) {
-          *error = "This installer's heroes4.exe is not the one of GOG's English version, which the "
-                   "app is made for. Put heroes4.exe from GOG's English version beside the "
+          *error = "This installer's heroes4.exe is not one the app is made for (GOG's English, German, "
+                   "French, Italian or Spanish one). Put heroes4.exe from GOG's English version beside the "
                    "installer files (or pick it with them), and the game plays in the "
                    "installer's language.";
           return false;
         }
         if (!CheckExe(Unpack(), t, error)) {
-          *error = "The heroes4.exe beside the installer is not the one of GOG's English Heroes IV: "
-                   "Complete 3.0 either.";
+          *error = "The heroes4.exe beside the installer is not one of those either.";
           return false;
         }
       }
       // Only heroes4.exe is checked: the installer checks its own files as it unpacks, and another
       // language's has a set of its own (GOG's Polish one: fewer contest maps, no ddraw.dll...).
-      // English, or the installer's language (by its name; "xx" when the name does not say and its
-      // own heroes4.exe was not the English one).
+      // English, or the installer's language (by its name; when the name does not say, by its own
+      // heroes4.exe if that was the English one or an alias, else "xx").
       std::string lang = InstallerLanguage(exe.name);
-      if (lang == "xx" && exe_error.empty()) lang.clear();
+      if (lang == "xx" && exe_error.empty()) lang = exe_lang;
       if (!lang.empty()) {
         fprintf(stderr, "installer: the game in %s\n", lang.c_str());
         if (FILE* f = fopen((Unpack() + "/" + kGameLanguage).c_str(), "w")) {
@@ -663,6 +739,11 @@ class Installer {
       }
       own_installer_.clear();
       screen_ = Screen::Done;
+#if defined(__EMSCRIPTEN__)
+      // The browser: the page takes over from here (index.html: it loads again, at the next
+      // step), rather than this process going on from its installer into the game.
+      MAIN_THREAD_ASYNC_EM_ASM({ if (Module.h4Status) Module.h4Status('installed'); });
+#endif
       return;
     }
     if (task_->cancel) {
@@ -699,8 +780,9 @@ class Installer {
       const bool resume = IsDirectory(Download());
       y = ui_.Paragraph(y, "The game files are needed once (" + Megabytes(ManifestBytes()) +
                                "). Use your GOG copy of Heroes of Might and Magic IV: Complete. "
-                               "An installer in another language than English needs the English "
-                               "heroes4.exe beside it.");
+                               "GOG's English, German, French, Italian and Spanish installers work "
+                               "as they are; another language's needs the English heroes4.exe "
+                               "beside it.");
       y += ch;
       if (CanSignInToGog()) {
         ui_.AddButton(kGog, y, resume ? "Continue the GOG.com download"

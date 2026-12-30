@@ -2,20 +2,116 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.5.7
+
+The battle field fits the screen, and the Switch keeps one layout in the dock and in the hands.
+
+- **Battle field.** On phones, tablets and the Switch the 800x600 and 1024x768 layouts showed a battle field made for 1280x1024: the armies lay partly out of view. The game picks the field's size by the exact size of the screen, and a screen shaped like the display is neither of the two, so it took the largest. The field now follows the chosen layout and fits the window.
+- **Switch: dock and hands.** The layout no longer changes when the console is docked or taken out; the one you chose in Options is used in both (until you choose, 800x600 in the hands and 1024x768 on the TV, as before). Changing the layout with the adventure map open also lays its frame out again: it stayed at the old size and the map was cut off.
+- **Switch: Joy-Cons and touch screen** (issue #27). Pressing A twice is now a double click, which opens a town or a hero's window. The touch screen reported a finger only when the number of fingers grew, so taps were lost; it now reports every new finger. Neither fix has been tried on a console, only built.
+- **Windows on ARM.** A native build for ARM laptops (Snapdragon and the like): `reHoMM4-v0.5.7-windows-arm64.zip`, added to this release after it came out. It is built and checked like the x86-64 one but has not been run on such a laptop yet: reports are welcome.
+
+## 0.5.6
+
+Fixes for the Switch and Switch 2 apps.
+
+- **Switch 2: startup abort.** The game stopped at the start with "FPCR is not the default". The check read the floating-point flags together with the control register, so a normal console failed it. It now reads the control register itself, and a real mismatch prints its value. Not yet confirmed on a Switch 2.
+- **Switch: settings.** Opening the settings panel took the Astris emulator down: the check for a new version used the network. The Switch app no longer makes that request, and its settings have no "What's new?" or update button.
+- **Switch: black screen at the start.** The new settings button no longer starts its background reading before the first main menu, and the Random map list reads its data without a thread. Both made the Astris emulator hang or abort.
+- **Switch: docked and handheld.** Taking the console out of the dock or putting it back now lays the open main menu out again for the new layout. It used to stay at the old size, cut off or small on black.
+- **Russian.** The README lists the Russian translation (translations 0.3.0), and the translations repository has instructions for translating with an AI agent.
+
+## 0.5.5
+
+- **Local multiplayer in the native apps.** Host a game over TCP/IP and join from another ReHoMM4 build on the same network using **Multiplayer → Join Game → TCP/IP Direct** and the host's IP address. Starting a match and passing the first turn were tested between Android and an Apple Silicon Mac.
+- **Browser multiplayer.** Browser players can host and join games through a [self-hosted WebSocket relay](https://github.com/evilHazzarD/ReHoMM4/blob/v0.5.5/web/README.md#browser-multiplayer).
+- **Random maps.** The generator responds to the first tap on touch screens. New maps start with random size, player count, underground, water and monsters. The treasure count begins at 0. The Random map button stays with the scenario list, and Settings and Ko-fi return when you close it.
+- **Army slots on touch screens.** Tap a creature, then an empty slot, to move the stack.
+- **4:3 displays.** The resolution choices in Options are available on 4:3 screens.
+- **Installer.** The layout fits landscape phones more comfortably.
+
+## 0.5.3
+
+The browser version on iPhone and iPad, easier right clicks on touch screens, and fixes for Switch 2 and Android.
+
+**New**
+
+- **iPhone and iPad without sideloading:** the browser version can be added to the Home Screen and played as an app (the README says how).
+- **Right click on touch screens:** a two-finger tap is a right click (its pop-up stays until the next touch), and a long press takes 0.3 s, not 0.45.
+- Phones and tablets start in the **1024x768** layout, in their browsers too.
+- **Browser:** a log under the page, opened with any problem, with a **Copy the log** button; it is kept over the page's reload and after a tab the browser closed.
+
+**Fixed**
+
+- **Switch 2: "cannot reserve the guest arena"** at the start (the game's memory was asked of the wrong allocator).
+- **Android:** the game was sometimes drawn in a thin band, for an upright screen (issue #10).
+- **Main menu:** after a change of resolution in Options its buttons lit up but could not be pressed.
+- **Town:** dragging an army is smooth (a step took 40-45 ms, now under 10).
+- **Browser on iPad:** out of memory before the game started, or while its code was prepared; the preparation stopped at 43%; "this browser has no WebAssembly tail calls" on older Safari; the file picker did nothing, or the picked files could not be read; the installer unpacked slowly (342 s, now 15 s).
+- **Browser:** a small window after the installer; a black screen with the iPad held upright; the picture not resized after leaving full screen; the page no longer goes full screen by itself (the game's Options or Alt+Enter); the side panels' pictures by default.
+- **Browser:** the game's code is prepared about four times faster, with a progress bar that moves all the way.
+
+## 0.5.2
+
+Fixes for the browser, phones and settings; the apps are called ReHoMM4 everywhere.
+
+**New**
+
+- **Side panels** are a list in the settings (Pictures or Black), right after Scaling, and change at once, without a restart.
+- **What's new** shows the last 5 releases with their dates; yours is marked.
+- The setting is named **ReHoMM4 interface language** (the game's own language is the other list).
+- The apps are named **ReHoMM4** on every device (home screen, Dock, launcher, Switch menu).
+
+**Fixed**
+
+- **Browser: a black screen after the installer unpacked the game.** The game's code is now prepared right after it, then Play.
+- **Browser:** the start page shows one step at a time (Install the game, Prepare the game, Play), and lists the supported languages and the other builds.
+- **Browser:** the game's language is chosen in the game's settings, as in the apps (the page offered English only); after a change one click goes back to full screen.
+- **Browser:** the random map's buttons were drawn too big on high-resolution screens.
+- **Android:** the ☁ ☕ ⚙ buttons in the main menu did not react to taps; the pointer jumped to the corner while the settings were open; What's new could not reach GitHub.
+- **Android:** the "?" of the saved games sync is after its checkbox.
+- **Switch 2:** more lines in the log, to find why some consoles do not reach the main menu.
+
+## 0.5.1
+
+A fix for GOG's German edition.
+
+**Fixed**
+
+- **GOG's German edition installs.** Its installer names the game `Heroes4.exe`, and the app refused it ("is not one the app is made for"). Any capitalisation of the name is accepted now.
+- The installer screen names the editions that install directly: English, German, French, Italian and Spanish.
+
+## 0.5
+
+Settings drawn in the game's style on every device, "What's new" and update checks, more readable layouts on small screens, and more GOG editions.
+
+**New**
+
+- **Settings in the game's style everywhere.** Mac, iPhone, iPad and Android now use the same ⚙ panel as Linux, Windows and the web, drawn with the game's frame and parchment. Above the main menu: ☁ (save sync, when on), ☕ and ⚙, each with a tooltip.
+- **What's new.** ⚙ → **What's new?** shows the notes of the releases newer than yours (or this one's), page by page, with a link to the releases.
+- **Update check.** ⚙ → **Check for updates** on Mac, Android, Linux and Windows (iPhone and iPad: the release page). The Mac app opens the downloaded .dmg; Android installs the APK.
+- **Folders.** On Mac, iPhone, iPad and Android, ⚙ → **Folders** shows where the saves and the game are (Mac and Android: **Open**).
+- **Screen layouts.** Choose 800×600, 1024×768 or 1280×1024 in the game's Options. Smaller layouts make text and controls larger, and the adventure map widens to fit the screen. Switch keeps separate handheld and docked choices.
+- **Interface language.** The app's settings can follow the game's language or use a separate language. App text is available in English, Ukrainian, German, French, Italian, Spanish, Polish and Russian.
+- **More GOG editions.** Supported English, German, French, Italian and Spanish editions install directly. The Polish edition requires the executable from the supported English edition. See the README for the supported GOG build.
+- **Renderer setting** (Mac, iPhone, iPad, Android). Choose Auto, GPU or CPU. On Android, Auto can fall back to CPU rendering on the next launch when it detects a slow GPU.
+
+**Changed**
+
+- Web: the start page keeps only the language; **Skip the intro movies** and **Black side panels** are in ⚙ (your earlier choice is kept), and **Start** always opens full screen. The ☕ button opens Ko-fi in a new tab.
+- Changing the game's language restarts the app on Linux, Mac and Android.
+
+**Fixed**
+
+- Web: copying the game into the browser's storage failed in Safari ("An operation that depends on state cached in an interface object…").
+- The game's fullscreen option now controls the app window or the browser's fullscreen mode where available.
+- Android keeps the game clear of display cutouts and rounded corners.
+- The Windows launcher starts the game from its game directory.
+- Switch 2 uses SDL's OpenGL ES renderer.
+
 ## 0.4.1
 
 Windows, the scaling filter's name on screen, better random maps, and fixes.
-
-| Device | File |
-|---|---|
-| Mac, macOS 13+ | `reHoMM4-v0.4.1-macos-arm64.dmg` (Apple chip, M1 or newer) or `reHoMM4-v0.4.1-macos-x86_64.dmg` (Intel) |
-| iPhone, iPad, iOS / iPadOS 17+ | `reHoMM4-v0.4.1-ios.ipa` (install with AltStore or Sideloadly) |
-| Android 10+, 64-bit | `reHoMM4-v0.4.1-android_arm64.apk` |
-| Windows 10 or 11, 64-bit | `reHoMM4-v0.4.1-windows-x86_64.zip`: unzip, start `ReHoMM4\ReHoMM4.exe` |
-| Linux, Steam Deck | `reHoMM4-v0.4.1-linux-x86_64.tar.gz` (x86-64) or `reHoMM4-v0.4.1-linux-arm64.tar.gz` (64-bit ARM) |
-| Switch (homebrew) | `reHoMM4-v0.4.1-switch.nro` |
-| Switch 2 (homebrew, kaiHEN) | `reHoMM4-v0.4.1-switch2.nro` |
-| Web browser (computer, phone or tablet; 64-bit Chrome, Edge, Firefox, Safari) | `reHoMM4-v0.4.1-web.zip`: unzip, run `python3 serve.py` in it, open http://localhost:8080 (or put it on an HTTPS server) |
 
 **New**
 - **Windows**: a portable app for 64-bit Windows 10 and 11 (Vulkan drivers), with the side panels, ⚙ settings, save sync and fullscreen. It is not signed: if Windows says "Windows protected your PC", **More info** → **Run anyway** (README: Windows).
@@ -48,16 +144,6 @@ Windows, the scaling filter's name on screen, better random maps, and fixes.
 
 Random maps, Switch 2, the game in a web browser, a new icon, and fixes.
 
-| Device | File |
-|---|---|
-| Mac, macOS 13+ | `reHoMM4-v0.4-macos-arm64.dmg` (Apple chip, M1 or newer) or `reHoMM4-v0.4-macos-x86_64.dmg` (Intel) |
-| iPhone, iPad, iOS / iPadOS 17+ | `reHoMM4-v0.4-ios.ipa` (install with AltStore or Sideloadly) |
-| Android 10+, 64-bit | `reHoMM4-v0.4-android_arm64.apk` |
-| Linux, Steam Deck | `reHoMM4-v0.4-linux-x86_64.tar.gz` (x86-64) or `reHoMM4-v0.4-linux-arm64.tar.gz` (64-bit ARM) |
-| Switch (homebrew) | `reHoMM4-v0.4-switch.nro` |
-| Switch 2 (homebrew, kaiHEN) | `reHoMM4-v0.4-switch2.nro` |
-| Web browser (computer, phone or tablet; 64-bit Chrome, Edge, Firefox, Safari) | `reHoMM4-v0.4-web.zip`: unzip, run `python3 serve.py` in it, open http://localhost:8080 (or put it on an HTTPS server) |
-
 **New**
 - **Random maps**: New Game → Scenario → **Random map**. Choose the template, the map size, the number of players (each human or computer, with faction, team and starting hero), water, underground, monsters, obelisks, treasures and the seed; most can be **Random**. The hero's card shows the starting hero's skills, statistics, army and biography. A random map in the list can be edited and made again.
 - **32 templates**: Classic and 31 more, our own layouts of the kinds popular in Heroes 3 (Ring, Spider, Mirror, Allies, Three on three, Labyrinth, Checkerboard, …). They are text files in `Maps/RandomMaps/Templates`: change them or add your own (`example.txt` explains the format).
@@ -84,14 +170,6 @@ Random maps, Switch 2, the game in a web browser, a new icon, and fixes.
 ## 0.3
 
 The Switch app runs, other-language GOG installers, smoother play on phones, and fixes.
-
-| Device | File |
-|---|---|
-| Mac, macOS 13+ | `reHoMM4-v0.3-macos-arm64.dmg` (Apple chip, M1 or newer) or `reHoMM4-v0.3-macos-x86_64.dmg` (Intel) |
-| iPhone, iPad, iOS / iPadOS 17+ | `reHoMM4-v0.3-ios.ipa` (install with AltStore or Sideloadly) |
-| Android 10+, 64-bit | `reHoMM4-v0.3-android_arm64.apk` |
-| Linux, Steam Deck | `reHoMM4-v0.3-linux-x86_64.tar.gz` (x86-64) or `reHoMM4-v0.3-linux-arm64.tar.gz` (64-bit ARM) |
-| Switch (homebrew) | `reHoMM4-v0.3-switch.nro` |
 
 **New**
 - **GOG installers in any language**: put `heroes4.exe` from GOG's English version next to the installer files (or pick it with them), and the game plays in the installer's language. An installed game in another language works the same way, with the English `heroes4.exe` in its folder.
@@ -153,14 +231,6 @@ How to install and run: [README](https://github.com/evilHazzarD/ReHoMM4#readme).
 
 Settings on every device, gamepad controls you can change, and the Ukrainian translation's single scenarios.
 
-| Device | File |
-|---|---|
-| Mac, macOS 13+ | `HeroesIV-0.2-macos-arm64.dmg` (Apple chip, M1 or newer) or `HeroesIV-0.2-macos-x86_64.dmg` (Intel) |
-| iPhone, iPad, iOS / iPadOS 17+ | `HeroesIV-0.2-ios.ipa` (install with AltStore or Sideloadly) |
-| Android 10+, 64-bit | `HeroesIV-0.2-android_arm64.apk` |
-| Linux, Steam Deck | `HeroesIV-0.2-linux-x86_64.tar.gz` |
-| Switch (homebrew) | `HeroesIV-0.2-switch.nro` |
-
 **New**
 - **Settings** (⚙ in the main menu): the version and the update check at the top, the game's language as a dropdown, fullscreen (Mac, Linux), skipping the intro movies, save sync, the gamepad.
 - **A new language applies at once**: the game restarts with it (Android, Mac, Linux).
@@ -200,14 +270,6 @@ How to install and run: [README](https://github.com/evilHazzarD/ReHoMM4#readme).
 First release of ReHoMM4: Heroes of Might and Magic IV: Complete as a native app for the Mac, iPhone/iPad, Android, Linux/Steam Deck and the Switch.
 
 The game itself is not included. The app installs it from your GOG account, or from the **English** GOG offline installer for Windows (both parts: the `.exe` and the `.bin`).
-
-| Device | File |
-|---|---|
-| Mac, macOS 13+ | `HeroesIV-macos-arm64.dmg` (Apple chip, M1 or newer) or `HeroesIV-macos-x86_64.dmg` (Intel) |
-| iPhone, iPad, iOS / iPadOS 17+ | `HeroesIV-ios.ipa` (install with AltStore or Sideloadly) |
-| Android 10+, 64-bit | `HeroesIV-android_arm64.apk` |
-| Linux, Steam Deck | `HeroesIV-linux-x86_64.tar.gz` |
-| Switch (homebrew) | `HeroesIV.nro` |
 
 `HOMM4-extra-assets.zip` is only for building from source (the side panels; the apps already have them).
 
