@@ -58,6 +58,11 @@
   #rotate { position: fixed; inset: 0; z-index: 4; display: grid; place-items: center;
             background: #000; padding: 1.5rem; text-align: center; }
   #rotate[hidden] { display: none; }
+  #diagnostics-dialog { max-width: min(85vw, 36rem); max-height: 85vh; overflow: auto; color: #f3e6c4;
+                        background: #21170d; border: 1px solid #8a6a32; border-radius: 8px; }
+  #diagnostics-dialog::backdrop { background: rgba(0,0,0,.7); }
+  #diagnostics-preview { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+
 </style>
 </head>
 <body>
@@ -80,6 +85,8 @@
   <p id="problem" class="bad" hidden></p>
   <div id="loading" hidden><p id="loadtext">Loading…</p><progress id="loadbar"></progress></div>
   <details id="logbox" hidden><summary class="small">The game's log</summary><pre id="log"></pre></details>
+  <button id="review-diagnostics" class="link">Share diagnostics</button>
+
   <div class="setup">
   <div class="settings">
     <div class="settings-row">
@@ -106,6 +113,17 @@
     <button id="start">Start</button>
   </div>
 </div></div>
+<dialog id="diagnostics-dialog" aria-labelledby="diagnostics-title">
+  <h2 id="diagnostics-title">Review diagnostics</h2>
+  <p>Only recognized diagnostic markers, not raw logs. Nothing is uploaded.</p>
+  <pre id="diagnostics-preview" tabindex="0"></pre>
+  <div class="row">
+    <button id="diagnostics-copy">Copy</button>
+    <button id="diagnostics-download">Download</button>
+    <button id="diagnostics-close" autofocus>Close</button>
+  </div>
+  <p id="diagnostics-feedback" role="status"></p>
+</dialog>
 <div id="toast"></div>
 <div id="rotate" role="status" hidden>Rotate your phone sideways to play.</div>
 
@@ -181,6 +199,70 @@ function logLine(err, t) {
   if (logLines.length > 400) logLines.shift();
   if (!logTimer) logTimer = setTimeout(() => { logTimer = 0; $('log').textContent = logLines.join('\n'); }, 500);
 }
+// BEGIN diagnostics summary (also run by the synthetic privacy test).
+function diagnosticsSummary(lines, version) {
+  const markers = [
+    ['FATAL:', 'fatal'], ['C0000005', 'access violation'], ['invalid pthread_t', 'thread'],
+    ["Couldn't find matching render driver", 'renderer unavailable'],
+    ['Illegal byte sequence', 'filename encoding'], ['SDL_CreateGPUDevice:', 'GPU device'],
+  ];
+  const counts = Array(markers.length).fill(0);
+  let renderer = 'software (configured)'; // web_main.cpp forces SDL software rendering
+  for (const raw of lines.slice(-400)) {
+    if (typeof raw !== 'string') continue;
+    // Do not retain or propagate raw log strings. Scan bounded recent data only.
+    for (const line of raw.slice(-4096).split('\n')) {
+      for (let i = 0; i < markers.length; ++i) {
+        if (line.includes(markers[i][0])) ++counts[i];
+      }
+      if (line.startsWith('h4: renderer CPU ')) renderer = 'CPU';
+      if (line.startsWith('h4: renderer GPU ')) renderer = 'GPU';
+    }
+  }
+  const known = markers.flatMap((m, i) => counts[i] ? [m[1] + '=' + counts[i]] : []);
+  // Version is a build-time token replaced by web/build.sh, never derived from logs.
+  return 'ReHoMM4 ' + version + '\nPlatform: Browser\nRenderer: ' + renderer +
+    '\nRecent log: ' + (known.length ? known.join(', ') : 'no recognized markers') +
+    '\nOnly recognized diagnostic markers; raw contents excluded.';
+}
+// END diagnostics summary
+
+let diagnosticText = '';
+function reviewDiagnostics() {
+  const panel = $('diagnostics-dialog');
+  if (panel.open) return;
+  diagnosticText = diagnosticsSummary(logLines, '@H4_VERSION@');
+  $('diagnostics-preview').textContent = diagnosticText;
+  $('diagnostics-feedback').textContent = '';
+  panel.showModal();
+}
+$('review-diagnostics').onclick = reviewDiagnostics;
+$('diagnostics-close').onclick = () => $('diagnostics-dialog').close();
+$('diagnostics-copy').onclick = async () => {
+  const text = diagnosticText;  // exactly the snapshot reviewed on screen
+  try {
+    await navigator.clipboard.writeText(text);
+    $('diagnostics-feedback').textContent = 'Copied.';
+  } catch {
+    $('diagnostics-feedback').textContent = 'Clipboard unavailable. Select the preview or download the report.';
+  }
+};
+$('diagnostics-download').onclick = () => {
+  const blob = new Blob([diagnosticText], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'rehomm4-diagnostics.txt';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  // Safari can consume the download asynchronously.
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+};
+$('diagnostics-dialog').addEventListener('close', () => {
+  if ($('panel').classList.contains('hidden')) canvas.focus({ preventScroll: true });
+});
+
 if (typeof BroadcastChannel === 'function')
   new BroadcastChannel('h4-log').onmessage = (e) => logLine(e.data.err, e.data.t);
 
@@ -190,6 +272,7 @@ function status(kind, a, b) {
   if (kind === 'copy') toast(`Copying ${b} into the browser's storage… ${Math.floor(a * 100)}%`);
   else if (kind === 'copy-done') toast('');
   else if (kind === 'error') toast(a, 15000);
+  else if (kind === 'diagnostics') reviewDiagnostics();
   // The game's Options dialog: its "full screen" box (resolution.cpp).
   else if (kind === 'fullscreen') { if (a) enterFullscreen(); else leaveFullscreen(); }
   else if (kind === 'storage' && !a)

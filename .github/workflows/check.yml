@@ -36,3 +36,4 @@ jobs:
           trap 'rm -rf "$scratch"' EXIT
           c++ -std=c++17 -Wall -Wextra -Werror tests/scripts/diagnostics.cpp -o "$scratch/test"
           "$scratch/test" "$scratch/player"
+          node tests/scripts/diagnostics_web.cjs

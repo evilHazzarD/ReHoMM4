@@ -43,6 +43,11 @@ extern char** environ;
 #include <thread>
 
 #include "intro.h"
+#if defined(H4_WEB_APP)
+#include <emscripten.h>
+#else
+#include "diagnostics.h"
+#endif
 #include "window_mode.h"
 #include "menu_button.h"
 #include "pad_config.h"
@@ -102,11 +107,11 @@ Picture g_kofi_gear;                  // Linux: ☕ (the author's Ko-fi page) an
 Picture g_list;                       // the open list: every button, one under the other
 std::vector<int> g_rows;              // where each one starts in it (pixels)
 // What each row is: a language (its index in g_choices, 0...) or one of these.
-enum { kRowVersion = -1, kRowUpd = -2, kRowFull = -3, kRowSkip = -4, kRowPad = -5, kRowLangs = -6, kRowSync = -7, kRowSides = -8 };
+enum { kRowVersion = -1, kRowUpd = -2, kRowFull = -3, kRowSkip = -4, kRowPad = -5, kRowLangs = -6, kRowSync = -7, kRowSides = -8, kRowDiagnostics = -9 };
 std::vector<int> g_row_what;
 bool g_langs_open = false;  // the language dropdown: all of them shown (else the chosen one, ▾)
 bool g_list_new = false;              // made again since it was last given to the frame
-enum { kButton, kList, kNote, kUpdate, kGamepad, kSyncHelp } g_state = kButton;
+enum { kButton, kList, kNote, kUpdate, kGamepad, kSyncHelp, kDiagnostics } g_state = kButton;
 
 // The update check (Linux): the list's last button; its state's message (ui/upd_*.argb) is shown
 // until a click (a click on "a new version" downloads it). Its threads change it under g_mu.
@@ -118,6 +123,10 @@ Picture g_sides_pic[2];
 bool g_has_sides = false;
 Picture g_pad_button;  // "Gamepad": opens its panel (MakeGamepad)
 bool g_has_pad = false;
+Picture g_diagnostics_button, g_diagnostics_panel;
+std::string g_diagnostics_report;
+int g_diagnostics_action_y = 0, g_diagnostics_close_y = 0;
+bool g_diagnostics_new = false;
 Picture g_version;       // "ReHoMM4 v<version>", the list's last row (none: not shown)
 Picture g_full_pic[2];   // the fullscreen setting's row (Linux: window_mode.h)
 bool g_has_full = false;
@@ -325,6 +334,83 @@ Picture MakeButton(const std::string& code) {
   return MakePlate(text);
 }
 
+// The diagnostics panel is made from the existing ASCII plate glyphs. No native
+// modal dialog (which could stop the guest frame loop or hang on consoles).
+Picture DiagnosticPlate(const std::string& label) {
+  std::vector<int> glyphs;
+  for (unsigned char ch : label) glyphs.push_back(ch == ' ' ? -2 : LetterIndex(ch));
+  return MakePlate(glyphs);
+}
+
+#if !defined(H4_WEB_APP)
+void MakeDiagnostics(const std::string& result = {}) {
+  std::vector<Picture> rows;
+  rows.push_back(DiagnosticPlate("REVIEW DIAGNOSTICS"));
+  size_t start = 0;
+  while (start < g_diagnostics_report.size()) {
+    const auto end = g_diagnostics_report.find('\n', start);
+    const std::string line = g_diagnostics_report.substr(start, end - start);
+    if (!line.empty()) rows.push_back(DiagnosticPlate(line));
+    if (end == std::string::npos) break;
+    start = end + 1;
+  }
+  if (!result.empty()) rows.push_back(DiagnosticPlate(result));
+  rows.push_back(DiagnosticPlate("EXPORT REPORT"));
+  rows.push_back(DiagnosticPlate("CLOSE"));
+  int w = 0, h = 0;
+  for (const Picture& row : rows) {
+    w = std::max(w, row.w);
+    h += row.h + 2;
+  }
+  g_diagnostics_panel = Picture{};
+  g_diagnostics_panel.w = w;
+  g_diagnostics_panel.h = h;
+  g_diagnostics_panel.argb.assign(size_t(w) * h, 0);
+  int y = 0;
+  for (size_t i = 0; i < rows.size(); ++i) {
+    const auto& row = rows[i];
+    if (i == rows.size() - 2) g_diagnostics_action_y = y;
+    if (i == rows.size() - 1) g_diagnostics_close_y = y;
+    for (int j = 0; j < row.h; ++j)
+      std::copy_n(row.argb.data() + size_t(j) * row.w, row.w,
+                  g_diagnostics_panel.argb.data() + size_t(y + j) * w + (w - row.w) / 2);
+    y += row.h + 2;
+  }
+  // Fit even the 800x600 layout when every known marker is present.
+  const double scale = std::min({1.0, 740.0 / w, 520.0 / h});
+  if (scale < 1.0) {
+    Picture small;
+    small.w = std::max(1, int(w * scale));
+    small.h = std::max(1, int(h * scale));
+    small.argb.resize(size_t(small.w) * small.h);
+    for (int j = 0; j < small.h; ++j)
+      for (int i = 0; i < small.w; ++i)
+        small.argb[size_t(j) * small.w + i] =
+            g_diagnostics_panel.argb[size_t(j * h / small.h) * w + i * w / small.w];
+    g_diagnostics_action_y = (g_diagnostics_action_y * small.h + h - 1) / h;
+    g_diagnostics_close_y = (g_diagnostics_close_y * small.h + h - 1) / h;
+    g_diagnostics_panel = std::move(small);
+  }
+  g_diagnostics_new = true;
+}
+
+void ReviewDiagnostics() {
+#if defined(H4_WINDOWS_APP)
+  constexpr const char* platform = "Windows";
+#elif defined(H4_SWITCH_APP)
+#if defined(__SWITCH2__)
+  constexpr const char* platform = "Switch 2";
+#else
+  constexpr const char* platform = "Switch";
+#endif
+#else
+  constexpr const char* platform = "Linux";
+#endif
+  g_diagnostics_report = h4::diagnostics::LegacyPreview(h4::diagnostics::Report(H4_VERSION_STRING, platform));
+  MakeDiagnostics();
+}
+#endif
+
 // ---- The gamepad panel (pad_config.h), put together from ui/gp_*.argb (labels, render_ui.swift)
 // with the boxes, sliders and plates drawn here. Top to bottom: the title and ✕, the two speeds
 // (sliders), the buttons (two columns: the name, its action in a box that takes the next action on
@@ -524,6 +610,7 @@ bool LoadChoices() {
     g_letters = Picture{};
     return false;
   }
+  if (g_diagnostics_button.argb.empty()) g_diagnostics_button = DiagnosticPlate("SHARE DIAGNOSTICS");
   if (g_version.argb.empty() && !Load(UiDir(), "version", &g_version)) g_version = Picture{};
 #if !defined(H4_WEB_APP)  // the browser: the language and the intro are the page's (index.html)
   if (!g_has_skip) g_has_skip = Load(UiDir(), "skip_off", &g_skip_pic[0]) && Load(UiDir(), "skip_on", &g_skip_pic[1]);
@@ -589,6 +676,7 @@ void MakeList() {
   if (g_has_sides) add(&g_sides_pic[h4::ReadBlackSidePanels(h4::SidePanelsPath()) ? 1 : 0], kRowSides);
   if (g_has_sync) add(&g_sync_button, kRowSync);
   if (g_has_pad) add(&g_pad_button, kRowPad);
+  if (!g_diagnostics_button.argb.empty()) add(&g_diagnostics_button, kRowDiagnostics);
   int w = 0, h = 0;
   g_rows.clear();
   for (const Picture* b : rows) {
@@ -743,7 +831,7 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
   if (!shown) g_state = kButton;
   if (g_back) {  // Esc (a gamepad's): the panel back to the list, the rest closed
     g_back = false;
-    if (g_state == kGamepad) {
+    if (g_state == kGamepad || g_state == kDiagnostics) {
       MakeList();
       g_state = kList;
     } else {
@@ -807,6 +895,14 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
         MakeList();
       } else if (what == kRowSync) {
         g_state = kSyncHelp;  // its help; a click closes it
+      } else if (what == kRowDiagnostics) {
+#if defined(H4_WEB_APP)
+        g_state = kButton;
+        MAIN_THREAD_ASYNC_EM_ASM({ if (Module.h4Status) Module.h4Status('diagnostics'); });
+#else
+        ReviewDiagnostics();
+        g_state = kDiagnostics;
+#endif
       } else if (what == kRowPad) {
         MakeGamepad();  // its panel
         g_state = kGamepad;
@@ -851,6 +947,19 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
         g_state = kButton;
       }
 #endif
+#if !defined(H4_WEB_APP)
+    } else if (g_state == kDiagnostics) {
+      float px = -1, py = -1;
+      ToPicture(g_click_x, g_click_y, g_diagnostics_panel.w, g_diagnostics_panel.h, &px, &py);
+      if (!g_click_in || py >= g_diagnostics_close_y) {
+        MakeList();
+        g_state = kList;
+      } else if (py >= g_diagnostics_action_y) {
+        const auto name = h4::diagnostics::Export(h4::diagnostics::player_dir, g_diagnostics_report);
+        MakeDiagnostics(name.empty() ? "EXPORT FAILED" :
+            h4::diagnostics::LegacyPreview("SAVED IN PLAYER " + name));
+      }
+#endif
     } else if (g_state == kSyncHelp) {
       MakeList();  // read: back to the settings
       g_state = kList;
@@ -870,6 +979,7 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
                        : g_state == kNote ? (g_restart.argb.empty() ? &g_note : &g_restart)
                        : g_state == kUpdate ? &g_upd_msg[g_upd]
                        : g_state == kGamepad ? &g_gp
+                       : g_state == kDiagnostics ? &g_diagnostics_panel
                        : g_state == kSyncHelp ? &g_sync_help
                        : !g_kofi_gear.argb.empty() ? &g_kofi_gear
                                           : &g_gear;
@@ -878,7 +988,7 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
     // Top-right corner at (x, y); kept inside the frame.
     const recomp::gfx::Presentation p = recomp::gfx::LastPresentation();
     px = std::max(4, std::min(x - pic->w, (p.src_w > 0 ? p.src_w : x + pic->w) - pic->w - 4));
-    if (pic == &g_gp && p.src_w > 0 && p.src_h > 0) {  // the gamepad panel: in the middle
+    if ((pic == &g_gp || pic == &g_diagnostics_panel) && p.src_w > 0 && p.src_h > 0) {  // the gamepad panel: in the middle
       px = std::max(0, (p.src_w - pic->w) / 2);
       py = std::max(0, (p.src_h - pic->h) / 2);
     }
@@ -892,9 +1002,11 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
       g_hit[0] = l0, g_hit[1] = t0, g_hit[2] = r0, g_hit[3] = b0;
     }
   }
-  if (pic != g_shown_pic || (pic == &g_list && g_list_new) || (pic == &g_gp && g_gp_new)) {
+  if (pic != g_shown_pic || (pic == &g_list && g_list_new) || (pic == &g_gp && g_gp_new) ||
+      (pic == &g_diagnostics_panel && g_diagnostics_new)) {
     if (pic == &g_list) g_list_new = false;
     if (pic == &g_gp) g_gp_new = false;
+    if (pic == &g_diagnostics_panel) g_diagnostics_new = false;
     if (pic) recomp::gfx::SetPresentBadge(pic->argb.data(), pic->w, pic->h);
     g_shown_pic = pic;
   }
