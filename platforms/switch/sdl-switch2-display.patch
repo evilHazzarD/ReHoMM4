@@ -1,20 +1,109 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index c73371e..b2540f1 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -3421,6 +3421,13 @@ elseif(NINTENDO_SWITCH)
+     endif()
+ 
+     CheckOpenGLES()
++    # The Switch backend uses EGL/GLES. Upstream probes GLES but does not
++    # enable SDL's GLES2 renderer, leaving SDL_CreateRenderer without a driver.
++    if(SDL_OPENGLES)
++      set(HAVE_OPENGLES TRUE)
++      set(SDL_VIDEO_OPENGL_ES2 1)
++      set(SDL_VIDEO_RENDER_OGL_ES2 1)
++    endif()
+     CheckOpenGL()
+ 
+     sdl_compile_options(PRIVATE -DSDL_VIDEO_STATIC_ANGLE)
+diff --git a/src/video/SDL_video.c b/src/video/SDL_video.c
+index 20dbb5e..829d1f7 100644
+--- a/src/video/SDL_video.c
++++ b/src/video/SDL_video.c
+@@ -2656,10 +2656,12 @@ static bool SDL_ReconfigureWindowInternal(SDL_Window *window, SDL_WindowFlags fl
+         return false;
+     }
+ 
++#ifndef __SWITCH2__
+     // Only attempt to reconfigure if the window has no existing graphics flags.
+     if (window->flags & (SDL_WINDOW_OPENGL | SDL_WINDOW_METAL | SDL_WINDOW_VULKAN)) {
+         return false;
+     }
++#endif
+ 
+     const SDL_WindowFlags graphics_flags = flags & (SDL_WINDOW_OPENGL | SDL_WINDOW_METAL | SDL_WINDOW_VULKAN);
+     if (graphics_flags & (graphics_flags - 1)) {
+diff --git a/src/video/switch/SDL_switchopengles.c b/src/video/switch/SDL_switchopengles.c
+index 523d891..d5b78f1 100644
+--- a/src/video/switch/SDL_switchopengles.c
++++ b/src/video/switch/SDL_switchopengles.c
+@@ -44,9 +44,17 @@ bool SWITCH_GLES_LoadLibrary(SDL_VideoDevice *_this, const char *path)
+ // clang-format off
+ SDL_EGL_CreateContext_impl(SWITCH)
+ SDL_EGL_MakeCurrent_impl(SWITCH)
+-SDL_EGL_SwapWindow_impl(SWITCH)
+ // clang-format on
+ 
++bool SWITCH_GLES_SwapWindow(SDL_VideoDevice *_this, SDL_Window *window)
++{
++#ifdef __SWITCH2__
++    /* Safety net: never swap a surface whose size drifted from the window. */
++    SWITCH_SyncWindowSurface(_this);
++#endif
++    return SDL_EGL_SwapBuffers(_this, window->internal->egl_surface);
++}
++
+ #endif /* SDL_VIDEO_DRIVER_SWITCH */
+ 
+     /* vi: set ts=4 sw=4 expandtab: */
+diff --git a/src/video/switch/SDL_switchvideo.c b/src/video/switch/SDL_switchvideo.c
+index 8742877..da5f527 100644
 --- a/src/video/switch/SDL_switchvideo.c
 +++ b/src/video/switch/SDL_switchvideo.c
-@@ -22,7 +22,8 @@
- #if SDL_VIDEO_DRIVER_SWITCH
+@@ -23,7 +23,9 @@
  
  #include "../../events/SDL_keyboard_c.h"
  #include "../../events/SDL_mouse_c.h"
 +#include "../../events/SDL_windowevents_c.h"
  #include "../SDL_sysvideo.h"
++#include "../SDL_egl_c.h"
  
  #include "SDL_switchkeyboard.h"
-@@ -129,8 +130,22 @@
+ #include "SDL_switchmouse_c.h"
+@@ -35,12 +37,19 @@
+ /* Currently only one window */
+ static SDL_Window *switch_window = NULL;
+ static AppletOperationMode operationMode;
++#ifdef __SWITCH2__
++/* Size currently applied to NWindow and the window's EGL surface. */
++static int switch_surface_w = 0, switch_surface_h = 0;
++#endif
+ 
+ static bool SWITCH_VideoInit(SDL_VideoDevice *_this);
+ static void SWITCH_VideoQuit(SDL_VideoDevice *_this);
+ static bool SWITCH_GetDisplayModes(SDL_VideoDevice *_this, SDL_VideoDisplay *display);
+ static bool SWITCH_SetDisplayMode(SDL_VideoDevice *_this, SDL_VideoDisplay *display, SDL_DisplayMode *mode);
+ static bool SWITCH_CreateWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_PropertiesID create_props);
++#ifdef __SWITCH2__
++static bool SWITCH_ReconfigureWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_WindowFlags flags);
++#endif
+ static void SWITCH_SetWindowTitle(SDL_VideoDevice *_this, SDL_Window *window);
+ static bool SWITCH_SetWindowIcon(SDL_VideoDevice *_this, SDL_Window *window, SDL_Surface *icon);
+ static bool SWITCH_SetWindowPosition(SDL_VideoDevice *_this, SDL_Window *window);
+@@ -87,6 +96,9 @@ static SDL_VideoDevice *SWITCH_CreateDevice()
+     device->GetDisplayModes = SWITCH_GetDisplayModes;
+     device->SetDisplayMode = SWITCH_SetDisplayMode;
+     device->CreateSDLWindow = SWITCH_CreateWindow;
++#ifdef __SWITCH2__
++    device->ReconfigureWindow = SWITCH_ReconfigureWindow;
++#endif
+     device->SetWindowTitle = SWITCH_SetWindowTitle;
+     device->SetWindowIcon = SWITCH_SetWindowIcon;
+     device->SetWindowPosition = SWITCH_SetWindowPosition;
+@@ -129,6 +141,79 @@ VideoBootStrap SWITCH_bootstrap = {
  /*****************************************************************************/
  /* SDL Video and Display initialization/handling functions                   */
  /*****************************************************************************/
--bool SWITCH_VideoInit(SDL_VideoDevice *_this)
--{
 +#ifdef __SWITCH2__
 +static bool SWITCH_ReadOutputSize(int *w, int *h)
 +{
@@ -27,60 +116,201 @@
 +    *h = height;
 +    return true;
 +}
++
++/* Resize NWindow and recreate the window's EGL surface to exactly (w, h),
++ * keeping the current GL context bound to the new surface. */
++static bool SWITCH_ApplySurfaceSize(SDL_VideoDevice *_this, SDL_Window *window, int w, int h)
++{
++    SDL_WindowData *data = window ? (SDL_WindowData *)window->internal : NULL;
++    if (!data || w <= 0 || h <= 0) {
++        return false;
++    }
++
++    SDL_GLContext ctx = SDL_GL_GetCurrentContext();
++    NWindow *nWindow = nwindowGetDefault();
++
++    SDL_EGL_MakeCurrent(_this, NULL, NULL);
++    if (data->egl_surface != EGL_NO_SURFACE) {
++        SDL_EGL_DestroySurface(_this, data->egl_surface);
++        data->egl_surface = EGL_NO_SURFACE;
++    }
++
++    Result rc = nwindowSetDimensions(nWindow, w, h);
++    data->egl_surface = SDL_EGL_CreateSurface(_this, window, nWindow);
++    bool ok = (data->egl_surface != EGL_NO_SURFACE) && !R_FAILED(rc);
++    if (data->egl_surface != EGL_NO_SURFACE && ctx != NULL) {
++        if (!SDL_EGL_MakeCurrent(_this, data->egl_surface, ctx)) {
++            ok = false;
++        }
++    }
++
++    switch_surface_w = w;
++    switch_surface_h = h;
++
++    if (!ok) {
++        SDL_LogError(SDL_LOG_CATEGORY_VIDEO, "Switch 2: failed to resize EGL surface to %dx%d (rc=0x%x)", w, h, rc);
++    }
++    return ok;
++}
++
++/* SDL core (SDL_UpdateFullscreenMode via SDL_SetWindowFullscreen / mode change)
++ * updates window->w/h directly with SDL_SendWindowEvent(SDL_EVENT_WINDOW_RESIZED)
++ * without calling SetWindowSize, and skips SetDisplayMode when mode ==
++ * display->current_mode (e.g. entering desktop fullscreen at 1920x1080 right
++ * after SetWindowSize(1364x768)). Keep NWindow and the EGL draw surface equal to
++ * SDL_GetWindowSizeInPixels (the size SDL_Renderer uses for its output and the
++ * size touch/mouse coordinates are scaled by) so viewport, surface and input
++ * always agree. */
++void SWITCH_SyncWindowSurface(SDL_VideoDevice *_this)
++{
++    if (!switch_window || !switch_window->internal) {
++        return;
++    }
++    int w = 0, h = 0;
++    SDL_GetWindowSizeInPixels(switch_window, &w, &h);
++    if (w <= 0 || h <= 0) {
++        return;
++    }
++    if (w != switch_surface_w || h != switch_surface_h) {
++        SWITCH_ApplySurfaceSize(_this, switch_window, w, h);
++    }
++}
 +#endif
 +
-+bool SWITCH_VideoInit(SDL_VideoDevice *_this)
-+{
+ bool SWITCH_VideoInit(SDL_VideoDevice *_this)
+ {
      SDL_DisplayMode current_mode;
- 
-     (void)_this;
-@@ -145,7 +160,10 @@
+@@ -145,6 +230,9 @@ bool SWITCH_VideoInit(SDL_VideoDevice *_this)
          current_mode.h = 1080;
      }
  
--    current_mode.refresh_rate = 60.0f;
 +#ifdef __SWITCH2__
 +    SWITCH_ReadOutputSize(&current_mode.w, &current_mode.h);
 +#endif
-+    current_mode.refresh_rate = 60.0f;
+     current_mode.refresh_rate = 60.0f;
      current_mode.format = SDL_PIXELFORMAT_RGBA8888;
  
-     if (SDL_AddBasicVideoDisplay(&current_mode) == 0) {
-@@ -197,7 +215,13 @@
+@@ -152,6 +240,17 @@ bool SWITCH_VideoInit(SDL_VideoDevice *_this)
+         return false;
+     }
+ 
++#ifdef __SWITCH2__
++    /* Mesa's EGL context on Switch 2 is OpenGL ES 2.0; SDL's desktop "opengl"
++     * renderer asks for a GL 2.1 context and later fails texture uploads with
++     * GL_INVALID_OPERATION (black screen). Prefer the GLES2 renderer unless
++     * the app/user set SDL_RENDER_DRIVER explicitly (env wins over SetHint). */
++    const char *render_hint = SDL_GetHint(SDL_HINT_RENDER_DRIVER);
++    if (!render_hint || !*render_hint) {
++        SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengles2");
++    }
++#endif
++
+     // init psm service
+     psmInitialize();
+     // init touch
+@@ -197,6 +296,12 @@ static bool SWITCH_GetDisplayModes(SDL_VideoDevice *_this, SDL_VideoDisplay *dis
      mode.refresh_rate = 60;
      mode.format = SDL_PIXELFORMAT_RGBA8888;
  
--    // 1280x720 RGBA8888
 +#ifdef __SWITCH2__
 +    if (SWITCH_ReadOutputSize(&mode.w, &mode.h)) {
 +        SDL_AddFullscreenDisplayMode(display, &mode);
 +        return true;
 +    }
 +#endif
-+    // 1280x720 RGBA8888
+     // 1280x720 RGBA8888
      mode.w = 1280;
      mode.h = 720;
-     SDL_AddFullscreenDisplayMode(display, &mode);
-@@ -312,21 +336,32 @@
+@@ -217,6 +322,15 @@ bool SWITCH_SetDisplayMode(SDL_VideoDevice *_this, SDL_VideoDisplay *display, SD
+         return true;
+     }
  
++#ifdef __SWITCH2__
++    if (mode != NULL && mode->w > 0 && mode->h > 0) {
++        if (switch_window->internal != NULL &&
++            (mode->w != switch_surface_w || mode->h != switch_surface_h)) {
++            SWITCH_ApplySurfaceSize(_this, switch_window, mode->w, mode->h);
++        }
++        SDL_SendWindowEvent(switch_window, SDL_EVENT_WINDOW_RESIZED, mode->w, mode->h);
++    }
++#else
+     SDL_WindowData *data = (SDL_WindowData *)switch_window->internal;
+     SDL_GLContext ctx = SDL_GL_GetCurrentContext();
+     NWindow *nWindow = nwindowGetDefault();
+@@ -228,6 +342,7 @@ bool SWITCH_SetDisplayMode(SDL_VideoDevice *_this, SDL_VideoDisplay *display, SD
+         data->egl_surface = SDL_EGL_CreateSurface(_this, switch_window, nWindow);
+         SDL_EGL_MakeCurrent(_this, data->egl_surface, ctx);
+     }
++#endif
+ 
+     return true;
+ }
+@@ -242,8 +357,8 @@ static bool SWITCH_CreateWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_
+         return SDL_SetError("Switch only supports one window");
+     }
+ 
+-    if (!_this->egl_data) {
+-        return SDL_SetError("EGL not initialized");
++    if (!_this->egl_data && !SDL_GL_LoadLibrary(NULL)) {
++        return false;
+     }
+ 
+     window_data = (SDL_WindowData *)SDL_calloc(1, sizeof(SDL_WindowData));
+@@ -266,6 +381,10 @@ static bool SWITCH_CreateWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_
+     /* Setup driver data for this window */
+     window->internal = window_data;
+     switch_window = window;
++#ifdef __SWITCH2__
++    switch_surface_w = window->w;
++    switch_surface_h = window->h;
++#endif
+ 
+     /* starting operation mode */
+     operationMode = appletGetOperationMode();
+@@ -310,22 +429,53 @@ static bool SWITCH_SetWindowPosition(SDL_VideoDevice *_this, SDL_Window *window)
+     return true;
+ }
+ 
++#ifdef __SWITCH2__
++/* SDL3's OpenGL / GLES2 render drivers call SDL_ReconfigureWindow to adopt a
++ * window (SDL_ReconfigureWindowInternal loads EGL before calling this). The
++ * Switch backend has a single NWindow whose EGL surface SWITCH_CreateWindow
++ * already created, so there is nothing to reconfigure except accepting the
++ * OpenGL flag -- otherwise SDL_CreateRenderer fails with
++ * "Couldn't find matching render driver". */
++static bool SWITCH_ReconfigureWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_WindowFlags flags)
++{
++    (void)window;
++    if (flags & SDL_WINDOW_OPENGL) {
++        return _this->egl_data != NULL;
++    }
++    return SDL_SetError("Unsupported window graphics flags 0x%x", (unsigned int)flags);
++}
++#endif
++
  static void SWITCH_SetWindowSize(SDL_VideoDevice *_this, SDL_Window *window)
  {
 -    u32 w = 0, h = 0;
 +#ifdef __SWITCH2__
-+    const int w = window->pending.w, h = window->pending.h;
++    const int w = window->last_size_pending ? window->pending.w : window->w;
++    const int h = window->last_size_pending ? window->pending.h : window->h;
++
++    if (w > 0 && h > 0) {
++        if (w != switch_surface_w || h != switch_surface_h) {
++            SWITCH_ApplySurfaceSize(_this, window, w, h);
++        }
++        if (window->w != w || window->h != h || window->last_size_pending) {
++            SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESIZED, w, h);
++        }
++    }
 +#else
 +    const int w = window->w, h = window->h;
-+#endif
      SDL_WindowData *data = (SDL_WindowData *)window->internal;
      SDL_GLContext ctx = SDL_GL_GetCurrentContext();
      NWindow *nWindow = nwindowGetDefault();
  
 -    if (window->w != w || window->h != h) {
-+#ifdef __SWITCH2__
-+    if ((window->w != w || window->h != h) && w > 0 && h > 0) {
-+#else
 +    if (w > 0 && h > 0) {
-+#endif
          if (data != NULL && data->egl_surface != EGL_NO_SURFACE) {
              SDL_EGL_MakeCurrent(_this, NULL, NULL);
              SDL_EGL_DestroySurface(_this, data->egl_surface);
@@ -89,32 +319,38 @@
              data->egl_surface = SDL_EGL_CreateSurface(_this, window, nWindow);
              SDL_EGL_MakeCurrent(_this, data->egl_surface, ctx);
          }
-+#ifdef __SWITCH2__
-+        SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESIZED, w, h);
-+#endif
      }
++#endif
  }
  
  static void SWITCH_ShowWindow(SDL_VideoDevice *_this, SDL_Window *window)
- {
-@@ -354,8 +389,10 @@
+@@ -354,7 +504,9 @@ static void SWITCH_RestoreWindow(SDL_VideoDevice *_this, SDL_Window *window)
  
  static void SWITCH_PumpEvents(SDL_VideoDevice *_this)
  {
--    AppletOperationMode om;
--    Uint64 timestamp = SDL_GetTicksNS();
 +#ifndef __SWITCH2__
-+    AppletOperationMode om;
+     AppletOperationMode om;
 +#endif
-+    Uint64 timestamp = SDL_GetTicksNS();
+     Uint64 timestamp = SDL_GetTicksNS();
  
      if (!appletMainLoop()) {
-         SDL_Event ev;
-@@ -372,7 +409,27 @@
+@@ -364,6 +516,12 @@ static void SWITCH_PumpEvents(SDL_VideoDevice *_this)
+         return;
+     }
+ 
++#ifdef __SWITCH2__
++    /* Catch window size changes made directly by SDL core (fullscreen transitions)
++     * before input is polled and before the next frame is rendered. */
++    SWITCH_SyncWindowSurface(_this);
++#endif
++
+     // we don't want other inputs overlapping with software keyboard
+     if (!SDL_TextInputActive(switch_window)) {
+         SWITCH_PollTouch(timestamp);
+@@ -372,6 +530,26 @@ static void SWITCH_PumpEvents(SDL_VideoDevice *_this)
      }
      SWITCH_PollSwkb(timestamp);
  
--    // handle docked / un-docked modes
 +#ifdef __SWITCH2__
 +    // The applet's resolution can change independently of operation mode.
 +    static Uint64 next_display_query;
@@ -135,30 +371,29 @@
 +        }
 +    }
 +#else
-+    // handle docked / un-docked modes
+     // handle docked / un-docked modes
      // note that SDL_WINDOW_RESIZABLE is only possible in windowed mode,
      // so we don't care about current fullscreen/windowed status
-     if (switch_window != NULL && switch_window->flags & SDL_WINDOW_RESIZABLE) {
-@@ -386,6 +443,7 @@
+@@ -386,6 +564,7 @@ static void SWITCH_PumpEvents(SDL_VideoDevice *_this)
              }
          }
      }
--}
--
--#endif /* SDL_VIDEO_DRIVER_SWITCH */
 +#endif
-+}
+ }
+ 
+ #endif /* SDL_VIDEO_DRIVER_SWITCH */
+diff --git a/src/video/switch/SDL_switchvideo.h b/src/video/switch/SDL_switchvideo.h
+index 3d37d2c..7420359 100644
+--- a/src/video/switch/SDL_switchvideo.h
++++ b/src/video/switch/SDL_switchvideo.h
+@@ -34,6 +34,10 @@ typedef struct SDL_WindowData
+     EGLSurface egl_surface;
+ } SDL_WindowData;
+ 
++#ifdef __SWITCH2__
++void SWITCH_SyncWindowSurface(SDL_VideoDevice *_this);
++#endif
 +
-+#endif /* SDL_VIDEO_DRIVER_SWITCH */
---- a/CMakeLists.txt
-+++ b/CMakeLists.txt
-@@ -3423,2 +3423,9 @@ elseif(NINTENDO_SWITCH)
-     CheckOpenGLES()
-+    # The Switch backend uses EGL/GLES. Upstream probes GLES but does not
-+    # enable SDL's GLES2 renderer, leaving SDL_CreateRenderer without a driver.
-+    if(SDL_OPENGLES)
-+      set(HAVE_OPENGLES TRUE)
-+      set(SDL_VIDEO_OPENGL_ES2 1)
-+      set(SDL_VIDEO_RENDER_OGL_ES2 1)
-+    endif()
-     CheckOpenGL()
+ #endif /* SDL_VIDEO_DRIVER_SWITCH */
+ #endif /* SDL_switchvideo_h_ */
+ 

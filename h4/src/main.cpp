@@ -440,7 +440,15 @@ std::string MobileSetup() {
 #elif defined(H4_SWITCH_APP)
   // (one saved choice for both modes: the layout does not change when the console is docked or
   // taken out, only the default differs)
+#if defined(__SWITCH2__)
+  // Switch 2's handheld screen is 1920x1080 (Switch 1's is 1280x720): layout 800 would render a
+  // 1066x600 frame and stretch it ~1.8x bilinearly to 1080p (soft, low-res text). Layout 1024
+  // renders 1364x768 (~1.4x) and keeps the physical text size Switch 1's 800 had on 720p; 800
+  // and 1280 stay one tap away in the game's Options (H4_LAYOUT in player/env overrides too).
+  h4::LoadLayout(data, "1024");
+#else
   h4::LoadLayout(data, h4::SwitchHandheld() ? "800" : "1024");
+#endif
 #elif defined(H4_WEB_APP)
   {
     const int kind = MAIN_THREAD_EM_ASM_INT({
