@@ -960,6 +960,19 @@ void ShowSettings() {
       });
     }
 #endif
+#if defined(__ANDROID__) || defined(H4_DRAWN_IOS)
+    ui.Buttons({{h4::TouchZoomLabel(ui.lang() == "uk"), [] {
+                   h4::NextTouchZoom();
+                   ShowSettings();
+                 }}});
+    ui.Buttons({{h4::BattlefieldConfirmationLabel(ui.lang() == "uk"), [] {
+                   h4::ToggleBattlefieldConfirmation();
+                   ShowSettings();
+                 }}});
+    ui.Paragraph(ui.lang() == "uk" ?
+        "Перший дотик — наведення, другий поруч — дія на полі бою. Інший дотик, масштабування чи правий клік скасовують підтвердження." :
+        "First tap previews the battlefield pointer; tap the same spot again to act. A different target, pinch or right-click cancels.");
+#endif
     ui.Check(ui.T("Skip the intro movies (from the next start)"), h4::SkipIntro(),
              [] { h4::SetSkipIntro(!h4::SkipIntro()); });
 #if defined(H4_SYNC_HELP)

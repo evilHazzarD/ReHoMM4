@@ -11,7 +11,8 @@ if [[ -f "$X/src/runtime/dispatch.cpp" ]]; then
   for patch in "$ROOT"/patches/x86recomp-zzzzzzzzzzzzz-guest-message-pump.patch \
                "$ROOT"/patches/x86recomp-zzzzzzzzzzzzzz-android-crashes.patch \
                "$ROOT"/patches/x86recomp-zzzzzzzzzzzzzzz-pad-double-click.patch \
-               "$ROOT"/patches/x86recomp-zzzzzzzzzzzzzzzz-windows-arm64.patch; do
+               "$ROOT"/patches/x86recomp-zzzzzzzzzzzzzzzz-windows-arm64.patch \
+               "$ROOT"/patches/x86recomp-zzzzzzzzzzzzzzzzz-touch-controls.patch; do
     if ! git -C "$X" apply --reverse --check "$patch" 2>/dev/null; then
       git -C "$X" apply "$patch"
     fi

@@ -38,5 +38,7 @@ jobs:
         run: git -C third_party/game-recomp apply --check "$GITHUB_WORKSPACE/converter/patches/game-recomp-discovery-seed.patch"
       - name: shell scripts parse
         run: for f in tools/*.sh tools/release/*.sh platforms/*.sh platforms/*/*.sh assets/icon/*.sh tests/scripts/*.sh; do bash -n "$f"; done
+      - name: touch gesture policy and settings
+        run: bash tests/scripts/touch_zoom.sh
       - name: collage tool compiles
         run: c++ -std=c++17 -Wall -fsyntax-only tools/re/collage/collage.cpp

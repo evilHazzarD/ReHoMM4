@@ -35,4 +35,15 @@ void SaveLayout(int width);
 int UseLayoutFile(const std::string& file, int fallback);
 int CurrentLayout();  // 800, 1024 or 1280
 
+// Independent pinch zoom preference: Off, 2x, 3x (default), 4x. Applied at startup;
+// does not affect one-finger input, right-click, mouse, gamepad or two-finger scrolling.
+void LoadTouchZoom(const std::string& data_dir);
+std::string TouchZoomLabel(bool uk);
+void NextTouchZoom();
+
+// Optional two-tap confirmation for the recognised battlefield window only.
+void LoadBattlefieldConfirmation(const std::string& data_dir);
+std::string BattlefieldConfirmationLabel(bool uk);
+void ToggleBattlefieldConfirmation();
+
 }  // namespace h4

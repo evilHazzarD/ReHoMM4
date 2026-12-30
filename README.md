@@ -443,6 +443,16 @@ game's player folder:
 
 ## Controls
 
+On Android and iOS/iPadOS, Settings has independent **Pinch zoom** (Off, 2x, 3x default, 4x)
+and **Confirm battlefield actions** (Off by default, or Two taps), applied on the next launch.
+Confirmation is limited to recognised battlefield windows: the first tap moves the normal game
+pointer without clicking, the second nearby tap within 1.5 seconds clicks the original point.
+A different or stale target requires a new preview; pinching, holding for a right-click, dragging,
+keyboard, mouse and gamepad input cancel the preview. Ordinary game controls and dialogs keep
+their existing input. The setting does not identify individual units or attack directions itself;
+the game's own hover cursor shows the chosen direction. Unsupported or ambiguous window hits
+keep the game's normal behavior.
+
 As in the original game; on touch screens a tap is a click; a long press or a two-finger tap a right-click. In
 addition, **F10** switches the picture scaling (below). A gamepad works everywhere (Joy-Cons,
 Steam Deck, Xbox, PlayStation, MFi): left stick the pointer, **A** click, **B** right-click, right

@@ -53,12 +53,14 @@
 #include "menu_button.h"
 #include "random_map/hero_card.h"
 #include "random_map_ui.h"
+#include "touch_battlefield.h"
 #include "runtime/ctx.h"
 #include "runtime/gfx/device.h"
 #include "runtime/display.h"
 #include "runtime/guest_alloc.h"
 #include "runtime/hle/ddraw_impl.h"
 #include "runtime/hle/present.h"
+#include "runtime/hle/user32_window.h"
 #include "runtime/log.h"
 #include "runtime/runtime.h"
 
@@ -1419,7 +1421,78 @@ void UpdateMenuOverlays(::recomp::Ctx& c) {
   if (menu) h4::ShowLanguageButton(true, menu_x, menu_y, menu_left);
 }
 
+// RTTI in the supported GOG 76223 executable: t_battlefield_window derives
+// from t_window, unlike t_battlefield (the battle model, not an input window).
+constexpr uint32_t kBattlefieldWindowVtable = 0x97D1BC;
+
+h4::TouchWindowKind TouchKind(uint32_t w) {
+  const uint32_t vt = Rd32(w);
+  if (vt == kCombatWindowVtable) return h4::TouchWindowKind::Combat;
+  if (vt == kBattlefieldWindowVtable) return h4::TouchWindowKind::Battlefield;
+  if (vt == kAdventureFrameVtable) return h4::TouchWindowKind::Adventure;
+  if (vt == kCursorWindowVtable) return h4::TouchWindowKind::Decoration;
+  // Read only a bounded RTTI name from the known guest image, not arbitrary strings.
+  if (vt >= 0x401004 && vt <= 0xAD6000 && Mapped(vt - 4)) {
+    const uint32_t col = Rd32(vt - 4);
+    if (col >= 0x401000 && col <= 0xAD6000 && Mapped(col, 16)) {
+      const uint32_t td = Rd32(col + 12);
+      if (td >= 0x401000 && td <= 0xAD6000 && Mapped(td, 9)) {
+        std::string name;
+        for (uint32_t i = 0; i < 96 && Mapped(td + 8 + i, 1); ++i) {
+          const char ch = char(GPtr(td + 8 + i)[0]);
+          if (!ch) break;
+          name += ch;
+        }
+        if (name == ".?AVt_help_balloon@@") return h4::TouchWindowKind::Decoration;
+        if (name.find("dialog") != std::string::npos || name.find("message_box") != std::string::npos)
+          return h4::TouchWindowKind::Modal;
+      }
+    }
+  }
+  return h4::TouchWindowKind::Other;
+}
+
+bool ReadTouchWindow(uint32_t w, h4::TouchWindow* out, int depth, unsigned* remaining) {
+  if (!*remaining || depth > 12 || !Mapped(w, kVisible + 1)) return false;
+  --*remaining;
+  const Rect r = RectOf(w);
+  out->id = w;
+  out->kind = TouchKind(w);
+  out->l = r.l; out->t = r.t; out->r = r.r; out->b = r.b;
+  out->visible = depth == 0 || GPtr(w + kVisible)[0];
+  if (!out->visible || out->kind == h4::TouchWindowKind::Adventure ||
+      out->kind == h4::TouchWindowKind::Decoration) return true;
+  // Only inspect combat's subtree; another top-level window already blocks
+  // confirmation, and the large adventure tree behind combat is irrelevant.
+  if (depth == 1 && out->kind != h4::TouchWindowKind::Combat) return true;
+  const uint32_t head = Rd32(w + kChildren);
+  if (!head) return true;
+  if (!Mapped(head, 12)) return false;
+  uint32_t node = Rd32(head);
+  for (unsigned i = 0; node != head; ++i) {
+    if (i >= 512 || !Mapped(node, 12)) return false;
+    h4::TouchWindow child;
+    if (!ReadTouchWindow(Rd32(node + 8), &child, depth + 1, remaining)) return false;
+    out->children.push_back(std::move(child));
+    node = Rd32(node);
+  }
+  return true;
+}
+
+uint64_t BattlefieldTouchTarget(int x, int y) {
+  if (!g_proc || !Mapped(kTopWindow)) return 0;
+  h4::TouchWindow top;
+  unsigned remaining = 512;
+  if (!ReadTouchWindow(Rd32(kTopWindow), &top, 0, &remaining)) return 0;
+  return h4::TouchBattlefieldAt(top, x, y);
+}
+
 void KeepWide(::recomp::Ctx& c) {
+  static const bool hooked = [] {
+    ::recomp::SetTouchActionTargetHook(BattlefieldTouchTarget);
+    return true;
+  }();
+  (void)hooked;
   h4::TestWindowMode();
   h4::TakeRandomMapRedraw();
   UpdateMenuOverlays(c);

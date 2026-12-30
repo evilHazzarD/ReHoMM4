@@ -1,0 +1,311 @@
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -35,6 +35,8 @@
+ #include "runtime/hle/kernel32_state.h"
+ #include "runtime/hle/present.h"
+ #include "runtime/hle/user32_window.h"
++#include "runtime/hle/touch_zoom.h"
++#include "runtime/hle/touch_confirm.h"
+ #include "runtime/hle/win32.h"
+ #include "runtime/log.h"
+ #include "runtime/watchdog.h"
+@@ -482,6 +484,7 @@
+ 
+ // The app's controls over the game (SetAppInputHook).
+ bool (*g_app_input_hook)(const SDL_Event&) = nullptr;
++uint64_t (*g_touch_action_target)(int, int) = nullptr;
+ 
+ void HandleSdlEvent(const SDL_Event& e) {
+   switch (e.type) {
+@@ -1228,6 +1231,7 @@
+ void SetPadPointerSpeed(float factor) { g_pad_speed = std::clamp(factor, 0.1f, 10.0f); }
+ void SetPadEventHook(bool (*hook)(const SDL_Event&)) { g_pad_hook = hook; }
+ void SetAppInputHook(bool (*hook)(const SDL_Event&)) { g_app_input_hook = hook; }
++void SetTouchActionTargetHook(uint64_t (*hook)(int, int)) { g_touch_action_target = hook; }
+ void SetPadEnabled(bool on) { g_pad_on = on; }
+ void SetPadScrollSpeed(float factor) { g_pad_scroll = std::clamp(factor, 0.05f, 1.0f); }
+ void SetPadAction(PadButton b, PadAction a) {
+@@ -1295,7 +1299,7 @@
+ // - two fingers tapped (lifted within kTwoTapNs, not moved): a right click
+ //   at the first finger's spot, the button held until the next touch (which
+ //   only lets it go: the help a game shows while it is held stays up).
+-// - two fingers: pinching zooms the picture (gfx::SetView, up to kMaxZoom;
++// - two fingers: pinching zooms the picture (gfx::SetView, up to MaxZoom();
+ //   back to the whole frame when nearly out) around the fingers, and
+ //   dragging pans it; dragging past its edge, or unzoomed, holds the arrow
+ //   keys (scrolls maps). The primary gesture is cancelled.
+@@ -1308,7 +1312,10 @@
+ constexpr float kScrollPt = 24.0f;    // two-finger travel before a key goes down
+ constexpr uint64_t kDoubleNs = 500000000;  // a second tap this soon after a tap...
+ constexpr float kDoublePt = 40.0f;         // ...and this near it is a double click
+-constexpr float kMaxZoom = 3.0f;
++float MaxZoom() {
++  static const float z = TouchZoomLimit(Env("TOUCH_ZOOM_MAX"));
++  return z;
++}
+ constexpr float kPinch = 0.08f;            // finger distance change that starts a zoom
+ 
+ enum class Mode { Idle, Pending, Drag, Right, Multi };
+@@ -1337,6 +1344,17 @@
+ uint64_t g_tap_t = 0;          // the last single tap (0: none to pair with)
+ float g_tap_x = 0, g_tap_y = 0;
+ bool g_double = false;         // this press is a double tap's second
++TouchActionConfirmation g_action_confirm;
++bool g_confirm_press = false;
++bool ConfirmActions() {
++  static const bool enabled = [] {
++    const char* e = Env("CONFIRM_BATTLEFIELD");
++    return e && !std::strcmp(e, "1");
++  }();
++  return enabled;
++}
++void CancelActionConfirmation() { g_action_confirm.Cancel(); }
++
+ 
+ void Points(const SDL_TouchFingerEvent& f, float* x, float* y) {
+   int w = 0, h = 0;
+@@ -1348,6 +1366,7 @@
+ // To the game, but the gamepad's events first to the app's hook (SetPadEventHook): its native
+ // controls over the game get no real clicks from a pad.
+ void Deliver(const SDL_Event& e) {
++  if (g_from_pad) CancelActionConfirmation();
+   if (g_from_pad && g_pad_hook && g_pad_hook(e)) return;
+   HandleSdlEvent(e);
+ }
+@@ -1425,6 +1444,21 @@
+   return *w > 0 && *h > 0;
+ }
+ 
++TouchActionPoint ActionTarget(float x, float y) {
++  TouchActionPoint p{0, uint32_t(g_window), x, y};
++  if (!ConfirmActions() || !g_touch_action_target || Background()) return p;
++  float l, t, w, h;
++  if (!FrameRect(&l, &t, &w, &h) || x < l || y < t || x >= l + w || y >= t + h) return p;
++  const uint32_t hwnd = HwndForSdl(g_window);
++  if (!hwnd) return p;
++  const ClientMap cm = MapToClient(hwnd);
++  p.gx = int((x - cm.x0) * cm.kx);
++  p.gy = int((y - cm.y0) * cm.ky);
++  if (p.gx < 0 || p.gy < 0 || p.gx >= cm.cw || p.gy >= cm.ch) return p;
++  p.target = g_touch_action_target(p.gx, p.gy);
++  return p;
++}
++
+ float Distance() {
+   return g_fingers.size() < 2 ? 0.0f
+                               : std::hypot(g_fingers[0].x - g_fingers[1].x, g_fingers[0].y - g_fingers[1].y);
+@@ -1437,8 +1471,7 @@
+   float l, t, w, h;
+   if (!FrameRect(&l, &t, &w, &h) || g_d0 <= 0) return;
+   const float z0 = 1.0f / g_view0.w;
+-  float z = std::clamp(z0 * Distance() / g_d0, 1.0f, kMaxZoom);
+-  if (z < 1.06f) z = 1.0f;  // nearly out: the whole frame
++  const float z = TouchZoomScale(z0 * Distance() / g_d0, MaxZoom());
+   gfx::View v;
+   v.w = v.h = 1.0f / z;
+   const float want_x = g_ax - (cx - l) / w * v.w, want_y = g_ay - (cy - t) / h * v.h;
+@@ -1490,6 +1523,7 @@
+     if (it == g_fingers.end()) g_fingers.push_back({f.fingerID, x, y});
+     if (g_fingers.size() == 1 && g_right_held) {
+       // The touch after a two-finger tap: the right button let go, nothing else.
++      CancelActionConfirmation();
+       Button(SDL_BUTTON_RIGHT, false);
+       g_right_held = false;
+       g_mode = Mode::Idle;
+@@ -1501,12 +1535,22 @@
+       g_y0 = y;
+       g_t0 = SDL_GetTicksNS();
+       g_max_fingers = 1;
+-      g_double = g_tap_t && g_t0 - g_tap_t <= kDoubleNs &&
+-                 std::hypot(x - g_tap_x, y - g_tap_y) <= kDoublePt;
+-      // hover first: the game sees where the press will be (a double tap's
+-      // on the first tap's spot)
+-      Motion(g_double ? g_tap_x : x, g_double ? g_tap_y : y);
++      const TouchActionPoint target = ActionTarget(x, y);
++      g_confirm_press = target.target != 0;
++      if (g_confirm_press) {
++        g_double = false;
++        g_tap_t = 0;
++        g_action_confirm.Begin(target, g_t0);
++        const auto shown = g_action_confirm.Shown();
++        Motion(shown.x, shown.y);  // first tap is a hover, not an attack
++      } else {
++        CancelActionConfirmation();
++        g_double = g_tap_t && g_t0 - g_tap_t <= kDoubleNs &&
++                   std::hypot(x - g_tap_x, y - g_tap_y) <= kDoublePt;
++        Motion(g_double ? g_tap_x : x, g_double ? g_tap_y : y);
++      }
+     } else {
++      CancelActionConfirmation();
+       g_max_fingers = std::max(g_max_fingers, int(g_fingers.size()));
+       if (g_mode == Mode::Drag) Button(SDL_BUTTON_LEFT, false);
+       if (g_mode == Mode::Right) Button(SDL_BUTTON_RIGHT, false);
+@@ -1524,6 +1568,7 @@
+     switch (g_mode) {
+       case Mode::Pending:
+         if (std::hypot(x - g_x0, y - g_y0) > kSlopPt) {
++          CancelActionConfirmation();
+           Motion(g_x0, g_y0);
+           Button(SDL_BUTTON_LEFT, true);
+           g_mode = Mode::Drag;
+@@ -1541,7 +1586,8 @@
+         if (std::hypot(cx - g_cx0, cy - g_cy0) > kSlopPt ||
+             (g_d0 > 0 && std::fabs(Distance() / g_d0 - 1.0f) > kPinch))
+           g_multi_moved = true;
+-        if (!g_viewing && g_d0 > 0 && std::fabs(Distance() / g_d0 - 1.0f) > kPinch) {
++        if (!g_viewing && TouchPinchEnabled(MaxZoom()) && g_d0 > 0 &&
++            std::fabs(Distance() / g_d0 - 1.0f) > kPinch) {
+           // A pinch: the view from here on (the keys a drag held let go).
+           HoldKey(&g_held_h, SDL_SCANCODE_UNKNOWN);
+           HoldKey(&g_held_v, SDL_SCANCODE_UNKNOWN);
+@@ -1570,7 +1616,24 @@
+   if (g_mode != Mode::Pending) g_tap_t = 0;  // a drag or hold: no double tap with it
+   switch (g_mode) {
+     case Mode::Pending:
+-      if (!canceled) {
++      if (canceled) {
++        CancelActionConfirmation();
++      } else if (g_confirm_press) {
++        const auto shown = g_action_confirm.Shown();
++        if (g_action_confirm.Release(ActionTarget(x, y), ActionTarget(shown.x, shown.y),
++                                     SDL_GetTicksNS())) {
++          Motion(shown.x, shown.y);
++          Button(SDL_BUTTON_LEFT, true);
++          Button(SDL_BUTTON_LEFT, false);
++        }
++        g_tap_t = 0;
++      } else if (const auto target = ActionTarget(g_double ? g_tap_x : g_x0,
++                                                   g_double ? g_tap_y : g_y0); target.target) {
++        g_action_confirm.Begin(target, SDL_GetTicksNS());
++        Motion(target.x, target.y);
++        g_action_confirm.Release(ActionTarget(x, y), ActionTarget(target.x, target.y), SDL_GetTicksNS());
++        g_tap_t = 0;  // no click into a field that appeared after the press
++      } else {
+         Button(SDL_BUTTON_LEFT, true, g_double ? 2 : 1);
+         Button(SDL_BUTTON_LEFT, false, g_double ? 2 : 1);
+         // A double tap's second does not start another pair (a third tap is a single click).
+@@ -1609,6 +1672,8 @@
+ // Per pump: a finger held still long enough becomes the right button.
+ void Tick() {
+   if (g_mode == Mode::Pending && SDL_GetTicksNS() - g_t0 >= kHoldNs) {
++    CancelActionConfirmation();
++    if (g_confirm_press) Motion(g_x0, g_y0);
+     Button(SDL_BUTTON_RIGHT, true);
+     g_mode = Mode::Right;
+   }
+@@ -1828,8 +1893,18 @@
+     case SDL_EVENT_MOUSE_BUTTON_DOWN:
+     case SDL_EVENT_MOUSE_BUTTON_UP:
+       if (e.motion.which == SDL_TOUCH_MOUSEID) return;  // fingers come as fingers
++      touch::CancelActionConfirmation();
++      break;
++    case SDL_EVENT_MOUSE_WHEEL:
++    case SDL_EVENT_KEY_DOWN:
++    case SDL_EVENT_KEY_UP:
++    case SDL_EVENT_TEXT_INPUT:
++    case SDL_EVENT_WINDOW_FOCUS_LOST:
++    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
++      touch::CancelActionConfirmation();
+       break;
+     case SDL_EVENT_DID_ENTER_BACKGROUND:
++      touch::CancelActionConfirmation();
+       WaitInBackground();
+       return;
+     default:
+--- a/src/runtime/hle/user32_window.h
++++ b/src/runtime/hle/user32_window.h
+@@ -64,6 +64,10 @@
+ // hook that gets each mouse, touch-made, gamepad-made and key event before the game (after
+ // SetPadEventHook's); true: taken (the game does not get it).
+ void SetAppInputHook(bool (*hook)(const SDL_Event&));
++// Optional touch-only confirmation: returns a nonzero stable target token for
++// a verified guest battlefield leaf at the given client coordinates.
++void SetTouchActionTargetHook(uint64_t (*hook)(int x, int y));
++
+ // The right stick (the arrow keys held, with Ctrl: scrolls maps): below 1, held only that share of
+ // the time (slower).
+ void SetPadScrollSpeed(float factor);
+diff --git a/src/runtime/hle/touch_zoom.h b/src/runtime/hle/touch_zoom.h
+new file mode 100644
+--- /dev/null
++++ b/src/runtime/hle/touch_zoom.h
+@@ -0,0 +1,19 @@
++#pragma once
++#include <algorithm>
++#include <cmath>
++
++namespace recomp {
++// 1 disables pinch-to-zoom; two-finger scrolling and all click gestures stay intact.
++// Invalid/unset choices keep the original 3x default.
++inline float TouchZoomLimit(const char* setting) {
++  if (setting && setting[0] >= '1' && setting[0] <= '4' && !setting[1])
++    return float(setting[0] - '0');
++  return 3.0f;
++}
++inline bool TouchPinchEnabled(float limit) { return limit > 1.0f; }
++inline float TouchZoomScale(float requested, float limit) {
++  if (!std::isfinite(requested)) requested = 1.0f;
++  const float z = std::clamp(requested, 1.0f, limit);
++  return z < 1.06f ? 1.0f : z;
++}
++}  // namespace recomp
+diff --git a/src/runtime/hle/touch_confirm.h b/src/runtime/hle/touch_confirm.h
+new file mode 100644
+--- /dev/null
++++ b/src/runtime/hle/touch_confirm.h
+@@ -0,0 +1,55 @@
++#pragma once
++#include <cmath>
++#include <cstdint>
++
++namespace recomp {
++struct TouchActionPoint {
++  uint64_t target = 0;
++  uint32_t window = 0;
++  float x = 0, y = 0;  // host window points
++  int gx = 0, gy = 0;   // mapped guest pixels
++};
++class TouchActionConfirmation {
++ public:
++  static constexpr uint64_t kExpiresNs = 1500000000ull;
++  bool Begin(const TouchActionPoint& point, uint64_t now) {
++    active_ = point;
++    paired_ = Matches(point, previous_) && now >= previous_at_ &&
++              now - previous_at_ <= kExpiresNs;
++    shown_ = paired_ ? previous_ : point;
++    if (!paired_) previous_ = {};
++    return paired_;
++  }
++  TouchActionPoint Shown() const { return shown_; }
++  // Release must still hit the same battlefield window and previewed point.
++  // Never dispatch a click if the window or view changed since the press.
++  bool Release(const TouchActionPoint& actual, const TouchActionPoint& displayed, uint64_t now) {
++    const bool valid = Matches(actual, active_) && Exact(displayed, shown_);
++    const bool click = valid && paired_ && Matches(actual, previous_) &&
++                       now >= previous_at_ && now - previous_at_ <= kExpiresNs;
++    if (valid && !click) {
++      previous_ = shown_;
++      previous_at_ = now;
++    } else {
++      previous_ = {};
++    }
++    active_ = shown_ = {};
++    paired_ = false;
++    return click;
++  }
++  void Cancel() { active_ = shown_ = previous_ = {}; paired_ = false; previous_at_ = 0; }
++ private:
++  static bool Exact(const TouchActionPoint& a, const TouchActionPoint& b) {
++    return a.target && a.target == b.target && a.window == b.window &&
++           a.gx == b.gx && a.gy == b.gy;
++  }
++  static bool Matches(const TouchActionPoint& a, const TouchActionPoint& b) {
++    return a.target && a.target == b.target && a.window == b.window &&
++           std::hypot(a.x - b.x, a.y - b.y) <= 8.0f &&
++           std::hypot(double(a.gx) - b.gx, double(a.gy) - b.gy) <= 4.0;
++  }
++  TouchActionPoint active_, shown_, previous_;
++  uint64_t previous_at_ = 0;
++  bool paired_ = false;
++};
++}  // namespace recomp
