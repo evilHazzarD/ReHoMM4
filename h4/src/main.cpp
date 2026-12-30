@@ -444,6 +444,7 @@ std::string MobileSetup() {
   h4::LoadTouchZoom(data);
   h4::LoadBattlefieldConfirmation(data);
 #endif
+  h4::LoadTouchDragMode(data);
   // The layout when none is chosen: 1024x768 on phones and tablets (in their browsers too),
   // 1280x1024 on desktops whose screen has the pixels for it (else 1024x768); the Switch 800x600
   // in the hands and 1024x768 on the TV (one saved choice for both).

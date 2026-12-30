@@ -449,7 +449,12 @@ in `crashes/` before sharing. They are in the game's player folder:
 
 ## Controls
 
-On Android and iOS/iPadOS, Settings has independent **Pinch zoom** (Off, 2x, 3x default, 4x)
+In Settings → **Touch controls**, optional **Touch Drag Mode** (off by default, next launch)
+makes a stationary one-finger hold a left-button drag, useful for artifacts and troops. A two-finger
+tap still right-clicks. A hold on a recognised battlefield with two-tap confirmation enabled
+remains right-click, preserving that policy. Normal quick drags are unchanged.
+
+On Android and iOS/iPadOS, Touch controls also has independent **Pinch zoom** (Off, 2x, 3x default, 4x)
 and **Confirm battlefield actions** (Off by default, or Two taps), applied on the next launch.
 Confirmation is limited to recognised battlefield windows: the first tap moves the normal game
 pointer without clicking, the second nearby tap within 1.5 seconds clicks the original point.

@@ -46,4 +46,10 @@ void LoadBattlefieldConfirmation(const std::string& data_dir);
 std::string BattlefieldConfirmationLabel(bool uk);
 void ToggleBattlefieldConfirmation();
 
+// Optional stationary one-finger hold uses the left mouse button outside
+// a verified battlefield when two-tap confirmation is enabled.
+void LoadTouchDragMode(const std::string& data_dir);
+std::string TouchDragModeLabel(bool uk);
+void ToggleTouchDragMode();
+
 }  // namespace h4

@@ -1,0 +1,234 @@
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -37,6 +37,7 @@
+ #include "runtime/hle/user32_window.h"
+ #include "runtime/hle/touch_zoom.h"
+ #include "runtime/hle/touch_confirm.h"
++#include "runtime/hle/touch_drag.h"
+ #include "runtime/hle/win32.h"
+ #include "runtime/log.h"
+ #include "runtime/watchdog.h"
+@@ -1293,7 +1294,7 @@
+ // - one finger: the pointer follows it. A tap is a left click; a second tap
+ //   within kDoubleNs and kDoublePt of it is a double click, on the first
+ //   tap's spot (fingers never land twice on the same pixel); held still
+-//   for kHoldNs it is a right button held until the finger lifts (the
++//   for kHoldNs it is a right button (or opt-in left drag) held until the finger lifts (the
+ //   right-click-and-hold help of strategy games); moved past kSlopPt
+ //   first it is a left-button drag.
+ // - two fingers tapped (lifted within kTwoTapNs, not moved): a right click
+@@ -1326,7 +1327,7 @@
+ };
+ 
+ Mode g_mode = Mode::Idle;
+-SDL_WindowID g_window = 0;
++SDL_WindowID g_window = 0, g_touch_window = 0;
+ std::vector<Finger> g_fingers;
+ float g_x0 = 0, g_y0 = 0;     // where the primary finger went down
+ uint64_t g_t0 = 0;
+@@ -1346,6 +1347,11 @@
+ bool g_double = false;         // this press is a double tap's second
+ TouchActionConfirmation g_action_confirm;
+ bool g_confirm_press = false;
++TouchButtonLatch g_touch_button;
++bool DragMode() {
++  static const bool enabled = TouchDragEnabled(Env("TOUCH_DRAG_MODE"));
++  return enabled;
++}
+ bool ConfirmActions() {
+   static const bool enabled = [] {
+     const char* e = Env("CONFIRM_BATTLEFIELD");
+@@ -1402,6 +1408,12 @@
+   Deliver(e);
+ }
+ 
++void EmitHeld(TouchHeldButton button, bool down) {
++  Button(button == TouchHeldButton::Left ? SDL_BUTTON_LEFT : SDL_BUTTON_RIGHT, down);
++}
++
++void ReleaseHeld() { g_touch_button.Release(EmitHeld); }
++
+ void Key(SDL_Scancode sc, bool down) {
+   SDL_Event e{};
+   e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+@@ -1417,6 +1429,26 @@
+   if (*held != SDL_SCANCODE_UNKNOWN) Key(*held, false);
+   *held = want;
+   if (want != SDL_SCANCODE_UNKNOWN) Key(want, true);
++}
++
++// Release synthetic buttons and keys on a canceled gesture, lost focus or
++// application suspension. Subsequent stale finger-up events cannot click.
++void CancelGesture() {
++  // Pad polling may set g_window in between touch events. Release on the
++  // window that owns this touch sequence, not a newly selected pad window.
++  const SDL_WindowID previous = g_window;
++  if (g_touch_window) g_window = g_touch_window;
++  ReleaseHeld();
++  HoldKey(&g_held_h, SDL_SCANCODE_UNKNOWN);
++  HoldKey(&g_held_v, SDL_SCANCODE_UNKNOWN);
++  CancelActionConfirmation();
++  g_fingers.clear();
++  g_mode = Mode::Idle;
++  g_right_held = g_multi_moved = g_viewing = g_confirm_press = g_double = false;
++  g_tap_t = 0;
++  g_max_fingers = 0;
++  g_touch_window = 0;
++  g_window = previous;
+ }
+ 
+ void Centroid(float* x, float* y) {
+@@ -1516,15 +1548,24 @@
+ void Handle(const SDL_TouchFingerEvent& f, Uint32 type) {
+   float x, y;
+   Points(f, &x, &y);
++  if ((!g_fingers.empty() || g_right_held) && f.windowID != g_touch_window) {
++    if (type != SDL_EVENT_FINGER_DOWN) return;
++    CancelGesture();
++  }
+   g_window = f.windowID;
+   auto it = std::find_if(g_fingers.begin(), g_fingers.end(),
+                          [&](const Finger& g) { return g.id == f.fingerID; });
++  if (type == SDL_EVENT_FINGER_CANCELED) {
++    if (it != g_fingers.end()) CancelGesture();
++    return;
++  }
+   if (type == SDL_EVENT_FINGER_DOWN) {
++    g_touch_window = f.windowID;
+     if (it == g_fingers.end()) g_fingers.push_back({f.fingerID, x, y});
+     if (g_fingers.size() == 1 && g_right_held) {
+       // The touch after a two-finger tap: the right button let go, nothing else.
+       CancelActionConfirmation();
+-      Button(SDL_BUTTON_RIGHT, false);
++      ReleaseHeld();
+       g_right_held = false;
+       g_mode = Mode::Idle;
+       return;
+@@ -1552,8 +1593,7 @@
+     } else {
+       CancelActionConfirmation();
+       g_max_fingers = std::max(g_max_fingers, int(g_fingers.size()));
+-      if (g_mode == Mode::Drag) Button(SDL_BUTTON_LEFT, false);
+-      if (g_mode == Mode::Right) Button(SDL_BUTTON_RIGHT, false);
++      if (g_mode == Mode::Drag || g_mode == Mode::Right) ReleaseHeld();
+       // (a finger held for the right button, or a drag, first: not a tap)
+       if (g_mode != Mode::Multi) g_multi_moved = g_mode != Mode::Pending;
+       g_mode = Mode::Multi;
+@@ -1570,7 +1610,7 @@
+         if (std::hypot(x - g_x0, y - g_y0) > kSlopPt) {
+           CancelActionConfirmation();
+           Motion(g_x0, g_y0);
+-          Button(SDL_BUTTON_LEFT, true);
++          g_touch_button.Begin(TouchHeldButton::Left, EmitHeld);
+           g_mode = Mode::Drag;
+           Motion(x, y);
+         }
+@@ -1644,10 +1684,10 @@
+       break;
+     case Mode::Drag:
+       Motion(x, y);
+-      Button(SDL_BUTTON_LEFT, false);
++      ReleaseHeld();
+       break;
+     case Mode::Right:
+-      Button(SDL_BUTTON_RIGHT, false);
++      ReleaseHeld();
+       break;
+     case Mode::Multi:
+       if (g_fingers.size() == 2) StartTwoFingers();  // a third finger lifted: on with two
+@@ -1659,7 +1699,7 @@
+       if (g_max_fingers == 2 && !canceled && !g_multi_moved &&
+           SDL_GetTicksNS() - g_t0 <= kTwoTapNs) {
+         Motion(g_x0, g_y0);
+-        Button(SDL_BUTTON_RIGHT, true);
++        g_touch_button.Begin(TouchHeldButton::Right, EmitHeld);
+         g_right_held = true;
+       }
+       break;
+@@ -1669,13 +1709,19 @@
+   g_mode = Mode::Idle;
+ }
+ 
+-// Per pump: a finger held still long enough becomes the right button.
++// Per pump: the default hold is still right-click; opt-in drag holds left.
++// A recognised battlefield with two-tap confirmation keeps the right hold:
++// stationary holding must not bypass that confirmation policy.
+ void Tick() {
+   if (g_mode == Mode::Pending && SDL_GetTicksNS() - g_t0 >= kHoldNs) {
++    g_window = g_touch_window;
++    const auto action = TouchStationaryHold(DragMode(), g_confirm_press ||
++                                            ActionTarget(g_x0, g_y0).target != 0);
+     CancelActionConfirmation();
+-    if (g_confirm_press) Motion(g_x0, g_y0);
+-    Button(SDL_BUTTON_RIGHT, true);
+-    g_mode = Mode::Right;
++    if (g_confirm_press || action == TouchHeldButton::Left) Motion(g_x0, g_y0);
++    g_touch_button.Begin(action, EmitHeld);
++    g_mode = action == TouchHeldButton::Left ? Mode::Drag : Mode::Right;
++    g_tap_t = 0;
+   }
+ }
+ 
+@@ -1899,12 +1945,18 @@
+     case SDL_EVENT_KEY_DOWN:
+     case SDL_EVENT_KEY_UP:
+     case SDL_EVENT_TEXT_INPUT:
++      touch::CancelActionConfirmation();
++      break;
+     case SDL_EVENT_WINDOW_FOCUS_LOST:
+     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+-      touch::CancelActionConfirmation();
++    case SDL_EVENT_WINDOW_HIDDEN:
++      touch::CancelGesture();
++      break;
++    case SDL_EVENT_WILL_ENTER_BACKGROUND:
++      touch::CancelGesture();
+       break;
+     case SDL_EVENT_DID_ENTER_BACKGROUND:
+-      touch::CancelActionConfirmation();
++      touch::CancelGesture();
+       WaitInBackground();
+       return;
+     default:
+--- /dev/null
++++ b/src/runtime/hle/touch_drag.h
+@@ -0,0 +1,39 @@
++#pragma once
++#include <cstring>
++
++namespace recomp {
++enum class TouchHeldButton { None, Left, Right };
++
++inline bool TouchDragEnabled(const char* setting) {
++  return setting && std::strcmp(setting, "1") == 0;
++}
++
++inline TouchHeldButton TouchStationaryHold(bool drag_mode, bool confirmed_battlefield) {
++  return drag_mode && !confirmed_battlefield ? TouchHeldButton::Left : TouchHeldButton::Right;
++}
++
++// Only the one-/two-finger synthetic holds use this latch (not mouse or pad).
++// Release is idempotent and always matches the button that went down.
++class TouchButtonLatch {
++ public:
++  template <class Emit>
++  void Begin(TouchHeldButton button, Emit&& emit) {
++    if (button == button_) return;
++    Release(emit);
++    if (button != TouchHeldButton::None) {
++      button_ = button;
++      emit(button_, true);
++    }
++  }
++
++  template <class Emit>
++  void Release(Emit&& emit) {
++    if (button_ == TouchHeldButton::None) return;
++    const auto released = button_;
++    button_ = TouchHeldButton::None;
++    emit(released, false);
++  }
++ private:
++  TouchHeldButton button_ = TouchHeldButton::None;
++};
++}  // namespace recomp
