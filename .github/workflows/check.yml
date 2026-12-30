@@ -30,3 +30,12 @@ jobs:
         run: for f in tools/*.sh tools/release/*.sh platforms/*.sh platforms/*/*.sh assets/icon/*.sh tests/scripts/*.sh; do bash -n "$f"; done
       - name: collage tool compiles
         run: c++ -std=c++17 -Wall -fsyntax-only tools/re/collage/collage.cpp
+
+      - name: synthetic save manager tests
+        run: |
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          c++ -std=c++17 -Wall -Wextra -Werror tests/scripts/test_save_backup.cpp -o "$work/test_save_backup"
+          "$work/test_save_backup" "$work/player"
+          node tests/scripts/test_web_save_manager.js
+          python3 tests/scripts/test_save_manager.py
