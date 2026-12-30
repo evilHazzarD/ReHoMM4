@@ -99,6 +99,17 @@
     </div>
   </div>
   </div>
+  <details id="save-manager" class="setup">
+    <summary>Save Manager</summary>
+    <p class="small">Export your saved games before clearing storage or updating. Import only into an
+      empty save name; existing saves are never replaced. Close other game tabs first.</p>
+    <div class="row">
+      <button id="save-export">Export saves</button>
+      <button id="save-import">Import backup</button>
+      <input id="save-file" type="file" accept=".h4backup" hidden>
+    </div>
+    <p id="save-result" role="status" class="small"></p>
+  </details>
   <div class="row">
     <button id="reset" class="link">Delete the game files kept in this browser</button>
   </div>
@@ -109,6 +120,7 @@
 <div id="toast"></div>
 <div id="rotate" role="status" hidden>Rotate your phone sideways to play.</div>
 
+<script src="save_manager.js"></script>
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
@@ -396,9 +408,55 @@ async function loadSettings() {
 }
 const settingsLoaded = loadSettings();
 
+let saveBusy = false, gameStarted = false;
+function enableSaveButtons() {
+  const disabled = saveBusy || gameStarted || !navigator.locks || !navigator.storage?.getDirectory;
+  $('save-export').disabled = $('save-import').disabled = disabled;
+}
+enableSaveButtons();
+if (!navigator.locks || !navigator.storage?.getDirectory)
+  $('save-result').textContent = 'Safe backup is not supported in this browser.';
+async function saveAction(action) {
+  if (saveBusy || gameStarted) return;
+  saveBusy = true;
+  enableSaveButtons();
+  try {
+    $('save-result').textContent = await H4Saves.exclusive(async () =>
+      action(await navigator.storage.getDirectory()));
+  } catch (e) {
+    $('save-result').textContent = 'Not completed: ' + e.message;
+  } finally { saveBusy = false; enableSaveButtons(); }
+}
+$('save-export').onclick = () => saveAction(async root => {
+  const entries = await H4Saves.scan(root);
+  if (!entries.length) return 'No saved games yet.';
+  const url = URL.createObjectURL(H4Saves.encode(entries));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'ReHoMM4-' + new Date().toISOString().slice(0, 10) + '.h4backup';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return 'Backup prepared: ' + entries.length + ' save(s). Keep the downloaded file.';
+});
+$('save-import').onclick = () => $('save-file').click();
+$('save-file').onchange = () => {
+  const file = $('save-file').files[0];
+  $('save-file').value = '';
+  if (file) saveAction(async root => {
+    const entries = await H4Saves.decode(file);
+    if (!confirm('Import ' + entries.length + ' save(s)? Existing names will not be overwritten.'))
+      return 'Import cancelled.';
+    return 'Imported ' + await H4Saves.restore(root, entries) + ' save(s).';
+  });
+};
+
 async function start() {
-  if (portraitBlocked()) return;
+  if (portraitBlocked() || saveBusy || gameStarted) return;
   $('start').disabled = true;
+  gameStarted = true;
+  enableSaveButtons();
   // In the click itself: browsers allow full screen only in answer to the user.
   const fs = fsBox.checked ? enterFullscreen() : Promise.resolve();
   $('loading').hidden = false;
@@ -411,6 +469,8 @@ async function start() {
       console.error(e);
       problem('The game could not be copied from this server: ' + e.message);
       $('start').disabled = false;
+      gameStarted = false;
+      enableSaveButtons();
       return;
     }
   }
@@ -462,6 +522,7 @@ async function start() {
     }
   };
   document.body.appendChild(script);
+  return true;
 }
 
 async function reset() {
@@ -549,8 +610,16 @@ Module_screenKeyboard = (on) => {
   else { kbd.blur(); canvas.focus({ preventScroll: true }); }
 };
 
-$('start').onclick = start;
-$('reset').onclick = () => reset().catch((e) => toast('Not deleted: ' + e.message, 8000));
+$('start').onclick = () => {
+  if (saveBusy || gameStarted) return;
+  // Hold a session lock until page unload; even after a crash/exit, reload before managing saves.
+  const launch = async () => { if (await start()) await new Promise(() => {}); };
+  (navigator.locks ? H4Saves.exclusive(launch) : launch()).catch(e => problem(e.message));
+};
+$('reset').onclick = () => {
+  if (saveBusy || gameStarted) return toast('Reload the page before deleting game files.', 4000);
+  (navigator.locks ? H4Saves.exclusive(reset) : reset()).catch(e => toast('Not deleted: ' + e.message, 8000));
+};
 // A tap on the game keeps the on-screen keyboard's field focused while it is wanted (the canvas
 // taking the focus would close the keyboard at every tap).
 canvas.addEventListener('pointerdown', () => (kbdWanted ? kbd : canvas).focus({ preventScroll: true }));

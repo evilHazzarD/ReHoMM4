@@ -396,6 +396,21 @@ without the GPU and have one filter, so F10 does nothing there. Start the game w
 variable `H4_FILTER=<name>` (`nearest`, `bilinear`, `sharp`, `bicubic`, `lanczos`, `bicubic-sharp`,
 `fsr`) to set it regardless of what was chosen.
 
+## Desktop save backups
+
+Before the first game start of each desktop app version (Mac, Linux/Steam Deck and Windows),
+ReHoMM4 copies its existing `.h4s` saves into `player/save-backups/before-<version>/`
+inside its data folder. The copies are separated into `install/` and `games/`, matching
+their original locations under `player/data/h4/install/`. The backup runs before save sync
+and does not replace existing saves or existing version snapshots. It does not back up game
+assets, settings or cloud files. If copying fails, no new complete snapshot is published and
+the log says why; close any other running game instances before upgrading.
+
+To recover one of those files, close the game and pause save synchronization, copy it
+manually into the corresponding save directory under `player/data/h4/install/`, and use
+a new name ending in `.h4s` rather than replacing an existing save. The web start screen
+has a separate Save Manager for downloading and importing local browser saves.
+
 ## Saves on several devices
 
 Saves can follow you between devices (all but the Switch) through iCloud Drive, Syncthing, rclone,

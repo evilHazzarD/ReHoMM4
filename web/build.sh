@@ -79,7 +79,7 @@ D="$WEB_CACHE/dist"
 rm -rf "$D"; mkdir -p "$D"
 cp "$B"/heroes4.js "$B"/heroes4.wasm "$D/"
 [[ -f "$B/heroes4.data" ]] && cp "$B/heroes4.data" "$D/"
-cp "$WEB"/shell/index.html "$WEB"/shell/coi-sw.js "$D/"
+cp "$WEB"/shell/index.html "$WEB"/shell/coi-sw.js "$WEB"/shell/save_manager.js "$D/"
 sed -i '' "s/@H4_VERSION@/$H4_VERSION/g" "$D/index.html"
 bash "$ROOT/assets/icon/icon.sh" linux "$D/icon.png" >/dev/null 2>&1 || true
 [[ -d "$WEB_CACHE/wings" ]] && cp -R "$WEB_CACHE/wings" "$D/wings"

@@ -60,6 +60,9 @@ static int mkdir(const char* path, int) { return _mkdir(path); }
 #include "language.h"
 #include "menu_button.h"
 #include "save_sync.h"
+#if defined(H4_DESKTOP_APP) && !defined(H4_WEB_APP)
+#include "save_backup.h"
+#endif
 #endif
 #include "runtime/gfx/device.h"
 #include "runtime/log.h"
@@ -425,6 +428,13 @@ std::string MobileSetup() {
   setenv("H4_FILTER", "fsr", 0);
   setenv("H4_DEBAND", "1", 0);
   setenv("H4_SHARPNESS", "0.2", 0);
+#if defined(H4_DESKTOP_APP) && !defined(H4_WEB_APP)
+  // Updating the desktop app leaves player/ intact. Snapshot once per new version,
+  // before either the game or the sync thread can change the local saved games.
+  std::string backup_status;
+  const bool backup_ok = h4::SnapshotSavesBeforeFirstRun(data, H4_VERSION_STRING, &backup_status);
+  std::fprintf(stderr, "h4: save backup: %s%s\n", backup_ok ? "" : "failed: ", backup_status.c_str());
+#endif
 #if defined(H4_DESKTOP_APP)
   // Saves in iCloud Drive/ReHOMM4 (Mac, save_sync_apple.mm) or ~/ReHOMM4 (Linux, save_sync.cpp),
   // with an rclone remote around it when sync.conf names one.
