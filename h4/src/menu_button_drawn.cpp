@@ -794,6 +794,7 @@ void ShowFolders() {
     const std::string synced = h4::native::SyncedFolder();
     if (!synced.empty()) folder("Saves (synced)", synced);
     else folder("Saves", h4::native::SavesFolder());
+    folder("Startup save backups", h4::SaveBackupFolder());
     folder("Game folder", h4::GameFolder());
     ui.Buttons({{ui.T("Close"), [] { ShowSettings(); }}});
   });

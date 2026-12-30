@@ -21,6 +21,8 @@ namespace h4 {
 // Set by main.cpp for every app variant; only some variants draw native controls for it.
 const std::string& GameFolder();
 void SetGameFolder(const std::string& path);
+const std::string& SaveBackupFolder();
+void SetSaveBackupFolder(const std::string& path);
 
 #if defined(__ANDROID__) || (defined(__APPLE__) && (TARGET_OS_IOS || defined(H4_DESKTOP_APP))) || \
     defined(H4_LINUX_APP) || defined(H4_WINDOWS_APP) || defined(H4_SWITCH_APP)

@@ -80,6 +80,12 @@ void CallVoid(const char* name) {
 
 namespace h4 {
 
+// Startup snapshot has finished; begin the existing Java save synchronization.
+bool AndroidStartSaveSync() {
+  return Call("h4StartSaveSync", "()V",
+              [](JNIEnv* env, jclass cls, jmethodID m) { env->CallStaticVoidMethod(cls, m); });
+}
+
 // HeroesActivity.h4CutoutMargin: the camera notch's side, a fraction of the screen's width.
 bool AndroidSafeAreaMargin(float* fraction) {
   auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());

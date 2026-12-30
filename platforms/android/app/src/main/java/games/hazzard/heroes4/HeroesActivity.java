@@ -38,7 +38,7 @@ public class HeroesActivity extends SDLActivity {
     @Override
     protected void onCreate(android.os.Bundle b) {
         super.onCreate(b);
-        SaveSync.start(this);  // saves kept in step with a picked (synced) folder
+        SaveSync.prepare(this);  // native startup snapshot precedes the sync worker
         // Landscape from the start: SDL asks for it only as the game's window is made, and a phone
         // held upright then turned while the window was being made, sometimes leaving the game
         // drawn for the upright screen and stretched into a thin band (issue #10). The installer
@@ -52,6 +52,12 @@ public class HeroesActivity extends SDLActivity {
                 v.postDelayed(HeroesActivity::resendSurfaceSize, 300);
                 v.postDelayed(HeroesActivity::resendSurfaceSize, 1500);
             });
+    }
+
+    // Called synchronously by the native game thread after the startup snapshot.
+    public static void h4StartSaveSync() {
+        HeroesActivity a = self();
+        if (a != null) SaveSync.start(a);
     }
 
     // What SDLSurface.surfaceChanged tells the game, again, with the surface's size now.
@@ -152,6 +158,8 @@ public class HeroesActivity extends SDLActivity {
     // The save sync (SaveSync): on; turned on (the system's folder picker: on once one is picked)
     // or off; a pass now; what it shows ("<folder>\n<status>", the folder "" when off); its folders.
     public static boolean h4SyncOn() {
+        // Settings run after native startup. Fallback if its early JNI call failed.
+        h4StartSaveSync();
         return SaveSync.on();
     }
 

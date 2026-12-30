@@ -49,3 +49,12 @@ jobs:
           c++ -std=c++17 -Wall -Wextra -Werror tests/scripts/diagnostics.cpp -o "$scratch/test"
           "$scratch/test" "$scratch/player"
           node tests/scripts/diagnostics_web.cjs
+
+      - name: synthetic save manager tests
+        run: |
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          c++ -std=c++17 -Wall -Wextra -Werror tests/scripts/test_save_backup.cpp -o "$work/test_save_backup"
+          "$work/test_save_backup" "$work/player"
+          node tests/scripts/test_web_save_manager.js
+          python3 tests/scripts/test_save_manager.py

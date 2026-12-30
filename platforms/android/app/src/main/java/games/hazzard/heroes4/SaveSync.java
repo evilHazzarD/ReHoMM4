@@ -44,7 +44,11 @@ final class SaveSync {
     private static final Object passLock = new Object();
     private static final Object wake = new Object();
 
-    static void start(Activity a) {
+    private static volatile boolean started;
+
+    // Set up the paths and preferences before the UI can use them, but defer the
+    // worker's first pass until the native startup snapshot has completed.
+    static synchronized void prepare(Activity a) {
         if (app != null) return;
         app = a.getApplicationContext();
         File ext = a.getExternalFilesDir(null);  // SDL_GetAndroidExternalStoragePath (main.cpp)
@@ -52,6 +56,12 @@ final class SaveSync {
         install = new File(ext, "player/data/h4/install");
         String t = prefs().getString(KEY, null);
         if (t != null) tree = Uri.parse(t);
+    }
+
+    static synchronized void start(Activity a) {
+        prepare(a);
+        if (started) return;
+        started = true;
         Thread th = new Thread(() -> {
             for (;;) {
                 pass();

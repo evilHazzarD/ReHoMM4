@@ -131,7 +131,7 @@ if n != 1:
 open(p, 'w', encoding='utf-8').write(s)
 PY
 [[ -f "$B/heroes4.data" ]] && cp "$B/heroes4.data" "$D/"
-cp "$WEB"/shell/index.html "$WEB"/shell/coi-sw.js "$WEB"/shell/manifest.webmanifest "$D/"
+cp "$WEB"/shell/index.html "$WEB"/shell/coi-sw.js "$WEB"/shell/save_manager.js "$WEB"/shell/manifest.webmanifest "$D/"
 if [[ "$DYNAMIC" == ON ]]; then
   cp -R "$B/converter" "$D/converter"
 fi

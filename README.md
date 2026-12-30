@@ -495,6 +495,53 @@ without the GPU and have one filter, so F10 does nothing there. Start the game w
 variable `H4_FILTER=<name>` (`nearest`, `bilinear`, `sharp`, `bicubic`, `lanczos`, `bicubic-sharp`,
 `fsr`) to set it regardless of what was chosen.
 
+## Startup save backups and portable export
+
+On Mac, Linux/Steam Deck, Windows, Android, iPhone and iPad, the app snapshots local `.h4s`
+saves **at startup, before the game and built-in save sync start**. The first
+launch after installing an updated app also makes a generation (before that new
+version plays, not before installation). It keeps the five most recent distinct
+startup snapshots, skipping unchanged saves within one version. This is not
+in-game autosave rotation and it cannot recover progress since the last startup.
+
+The desktop backup folder is `player/save-backups/` in the data directory.
+On iPhone/iPad it is `save-backups/` in the app's Documents folder, available
+through Files/Finder; the copies stay on the device until exported. Android
+uses `player/save-backups/`. In the native apps, Settings → Folders →
+Startup save backups shows the path (and opens it through the system's
+file manager where supported). Android uses its existing Files provider. Each
+completed generation has `install/` and `games/`, matching the original
+save locations below `player/data/h4/install/`. The operation copies only
+regular save files, up to 1000 files / 128 MB per generation, and never
+replaces a save. Only complete snapshots with ReHoMM4's marker are rotated.
+Copy any generation you want to keep permanently outside this folder.
+If a backup cannot be made, the log says why; the game continues without
+changing your existing saves. An interrupted `.pending` backup blocks another
+snapshot: close all instances, then move that incomplete folder elsewhere
+before trying again. Do not remove it while the game is running.
+
+**Desktop export/import:** with Python 3, from the source checkout, close the
+game, pause save synchronization, and use your actual player directory (see
+the table above):
+
+```sh
+python3 tools/save_manager.py --player-dir "/path/to/player" --game-closed export "my-saves.h4backup"
+python3 tools/save_manager.py --player-dir "/path/to/player" --game-closed import "my-saves.h4backup"
+```
+
+Add `--snapshot snapshot-…` after the export filename to export that named
+startup generation instead. The archive is compatible with the browser Save
+Manager and checks every file's SHA-256. Import refuses existing names, including
+case collisions; it does not replace them. The file system must support hard links
+for atomic publication; if it does not, the operation fails without overwriting.
+Alternatively, while the game is closed and sync paused, manually copy a
+snapshot's files to the corresponding saved-game directory under the overlay,
+using unused names ending in `.h4s`.
+
+Switch startup snapshots are not yet enabled. The browser has separate
+export/import buttons on its start screen. Mobile native archive import UI is
+not available yet: copy backups off the device for safe desktop export/recovery.
+
 ## Saves on several devices
 
 Saves can follow you between devices (all but the Switch) through iCloud Drive, Syncthing, rclone,

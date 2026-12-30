@@ -151,6 +151,17 @@
       Android phones, tablets and TVs (64-bit, Android 10+), Windows PC (64-bit, 10 or 11), Linux
       PC (x86-64, 64-bit ARM) and Steam Deck, Nintendo Switch and Switch 2 (homebrew).</p>
   </details>
+  <details id="save-manager" class="small">
+    <summary>Save Manager</summary>
+    <p class="small">Export your saved games before clearing storage or updating. Import only into an
+      empty save name; existing saves are never replaced. Close other game tabs first.</p>
+    <div class="row">
+      <button id="save-export">Export saves</button>
+      <button id="save-import">Import backup</button>
+      <input id="save-file" type="file" accept=".h4backup" hidden>
+    </div>
+    <p id="save-result" role="status" class="small"></p>
+  </details>
   <div class="row foot" id="resetrow" hidden>
     <button id="reset" class="link">Delete the game files kept in this browser</button>
   </div>
@@ -170,6 +181,7 @@
 <button id="resume" hidden>The game's language is changed.<br><b>Click to go on</b></button>
 <div id="rotate" role="status" hidden>Rotate your phone sideways to play.</div>
 
+<script src="save_manager.js"></script>
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
@@ -435,6 +447,7 @@ let compilingLiftedCode = false;
 async function compileLiftedCode(digest) {
   if (compilingLiftedCode) return;
   compilingLiftedCode = true;
+  enableSaveButtons();
   if (window.h4Module) {
     // The installer's game still holds its memory (well over a gigabyte, kept until the page
     // goes): the converter, which needs most of one more, ran out of it on an iPad ("Unreachable
@@ -486,6 +499,7 @@ async function compileLiftedCode(digest) {
       return;
     }
     compilingLiftedCode = false;
+    enableSaveButtons();
     $('loading').hidden = true;
     $('start').disabled = false;
     showState({ kind: 'ready' }, 'The game is installed and its code is ready.');
@@ -498,6 +512,11 @@ async function compileLiftedCode(digest) {
     $('start').disabled = false;
   } finally {
     worker?.terminate();
+    // A failed conversion also releases its lock and re-enables save management.
+    if (!window.h4Module && !gameStarted) {
+      compilingLiftedCode = false;
+      enableSaveButtons();
+    }
   }
 }
 
@@ -772,11 +791,66 @@ async function loadSettings() {
 }
 const settingsLoaded = loadSettings();
 
-let gameStarted = false;
+let saveBusy = false, gameStarted = false;
+function enableSaveButtons() {
+  const disabled = saveBusy || gameStarted || compilingLiftedCode || !navigator.locks || !navigator.storage?.getDirectory;
+  $('save-export').disabled = $('save-import').disabled = disabled;
+}
+enableSaveButtons();
+if (!navigator.locks || !navigator.storage?.getDirectory)
+  $('save-result').textContent = 'Safe backup is not supported in this browser.';
+async function saveAction(action) {
+  if (saveBusy || gameStarted || compilingLiftedCode) return;
+  saveBusy = true;
+  enableSaveButtons();
+  try {
+    $('save-result').textContent = await H4Saves.exclusive(async () =>
+      action(await navigator.storage.getDirectory()));
+  } catch (e) {
+    $('save-result').textContent = 'Not completed: ' + e.message;
+  } finally { saveBusy = false; enableSaveButtons(); }
+}
+$('save-export').onclick = () => saveAction(async root => {
+  const entries = await H4Saves.scan(root);
+  if (!entries.length) return 'No saved games yet.';
+  const url = URL.createObjectURL(await H4Saves.encode(entries));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'ReHoMM4-' + new Date().toISOString().slice(0, 10) + '.h4backup';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return 'Backup prepared: ' + entries.length + ' save(s). Keep the downloaded file.';
+});
+$('save-import').onclick = () => $('save-file').click();
+$('save-file').onchange = () => {
+  const file = $('save-file').files[0];
+  $('save-file').value = '';
+  if (file) saveAction(async root => {
+    const entries = await H4Saves.decode(file);
+    if (!confirm('Import ' + entries.length + ' save(s)? Existing names will not be overwritten.'))
+      return 'Import cancelled.';
+    return 'Imported ' + await H4Saves.restore(root, entries) + ' save(s).';
+  });
+};
+
+// Every start path, including resume and conversion in a fresh page, uses the
+// same exclusive OPFS lock as save import/export/reset.
 async function start() {
-  if (portraitBlocked()) return;
+  if (portraitBlocked() || saveBusy || gameStarted || compilingLiftedCode) return;
+  const launch = async () => {
+    if (await startGame()) await new Promise(() => {}); // lock until page unload
+  };
+  try { await (navigator.locks ? H4Saves.exclusive(launch) : launch()); }
+  catch (e) { problem(e.message); }
+}
+
+async function startGame() {
+  if (portraitBlocked() || saveBusy || gameStarted || compilingLiftedCode) return;
   if (pageState.kind === 'prepare') return compileLiftedCode(pageState.digest);
   gameStarted = true;
+  enableSaveButtons();
   try { localStorage.setItem('h4-running', '1'); } catch {}
   $('start').disabled = true;
   $('intro').hidden = true;
@@ -793,6 +867,9 @@ async function start() {
       console.error(e);
       problem('The game could not be copied from this server: ' + e.message);
       $('start').disabled = false;
+      gameStarted = false;
+      localStorage.removeItem('h4-running');
+      enableSaveButtons();
       return;
     }
   }
@@ -854,6 +931,7 @@ async function start() {
     }
   };
   document.body.appendChild(script);
+  return true;
 }
 
 async function reset() {
@@ -943,7 +1021,10 @@ Module_screenKeyboard = (on) => {
 };
 
 $('start').onclick = start;
-$('reset').onclick = () => reset().catch((e) => toast('Not deleted: ' + e.message, 8000));
+$('reset').onclick = () => {
+  if (saveBusy || gameStarted || compilingLiftedCode) return toast('Reload the page before deleting game files.', 4000);
+  (navigator.locks ? H4Saves.exclusive(reset) : reset()).catch(e => toast('Not deleted: ' + e.message, 8000));
+};
 // A tap on the game keeps the on-screen keyboard's field focused while it is wanted (the canvas
 // taking the focus would close the keyboard at every tap).
 canvas.addEventListener('pointerdown', () => (kbdWanted ? kbd : canvas).focus({ preventScroll: true }));
@@ -956,7 +1037,12 @@ void check().then(async () => {
   // Reloaded to prepare the game's code (compileLiftedCode): now, in this fresh page.
   if (sessionStorage.getItem('h4-compile-after-reload')) {
     sessionStorage.removeItem('h4-compile-after-reload');
-    if (s.kind === 'prepare') { void compileLiftedCode(s.digest); return; }
+    if (s.kind === 'prepare') {
+      // Conversion on a reloaded page has no running game session yet.
+      const compile = () => compileLiftedCode(s.digest);
+      void (navigator.locks ? H4Saves.exclusive(compile) : compile()).catch(e => problem(e.message));
+      return;
+    }
   }
   // (Not started by itself: without the player's click the browser gives the game neither the
   // focus, so no cursor, nor full screen.)
