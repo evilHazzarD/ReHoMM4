@@ -43,7 +43,7 @@ system*, for this site only; the page asks the browser to keep them (`navigator.
 `.h4backup` file of the saved games (not the game files or settings). Keep it somewhere
 outside browser storage. Import backup on the start screen restores these saves, preserving
 their original folder; existing names are never overwritten. Close every other game tab or
-window before using these controls, and reload after playing. Backup size is limited to 128 MB.
+window before using these controls, and reload after playing. Backup size is limited to 128 MB, and each save is checked with SHA-256. The format is compatible with the desktop `tools/save_manager.py` utility.
 No files are uploaded. Safe management requires the browser's Web Locks and OPFS support.
 
 Testing, or a server of your own: `python3 web/serve.py --game game` serves an installed game

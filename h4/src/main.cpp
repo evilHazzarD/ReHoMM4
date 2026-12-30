@@ -60,7 +60,7 @@ static int mkdir(const char* path, int) { return _mkdir(path); }
 #include "language.h"
 #include "menu_button.h"
 #include "save_sync.h"
-#if defined(H4_DESKTOP_APP) && !defined(H4_WEB_APP)
+#if (defined(H4_DESKTOP_APP) && !defined(H4_WEB_APP)) || (defined(__APPLE__) && TARGET_OS_IOS)
 #include "save_backup.h"
 #endif
 #endif
@@ -428,11 +428,18 @@ std::string MobileSetup() {
   setenv("H4_FILTER", "fsr", 0);
   setenv("H4_DEBAND", "1", 0);
   setenv("H4_SHARPNESS", "0.2", 0);
-#if defined(H4_DESKTOP_APP) && !defined(H4_WEB_APP)
-  // Updating the desktop app leaves player/ intact. Snapshot once per new version,
+#if (defined(H4_DESKTOP_APP) && !defined(H4_WEB_APP)) || (defined(__APPLE__) && TARGET_OS_IOS)
+  // Updating the app leaves player/ intact. Snapshot at startup,
   // before either the game or the sync thread can change the local saved games.
   std::string backup_status;
-  const bool backup_ok = h4::SnapshotSavesBeforeFirstRun(data, H4_VERSION_STRING, &backup_status);
+  #if defined(__APPLE__) && TARGET_OS_IOS
+  // The actual player data is in Library/Application Support; put backup copies
+  // under Documents where the player can export them through Files/Finder.
+  const bool backup_ok = h4::SnapshotSavesBeforeStart(data, H4_VERSION_STRING, &backup_status,
+                                                       files + "/save-backups");
+#else
+  const bool backup_ok = h4::SnapshotSavesBeforeStart(data, H4_VERSION_STRING, &backup_status);
+#endif
   std::fprintf(stderr, "h4: save backup: %s%s\n", backup_ok ? "" : "failed: ", backup_status.c_str());
 #endif
 #if defined(H4_DESKTOP_APP)

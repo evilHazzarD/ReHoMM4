@@ -430,7 +430,7 @@ async function saveAction(action) {
 $('save-export').onclick = () => saveAction(async root => {
   const entries = await H4Saves.scan(root);
   if (!entries.length) return 'No saved games yet.';
-  const url = URL.createObjectURL(H4Saves.encode(entries));
+  const url = URL.createObjectURL(await H4Saves.encode(entries));
   const link = document.createElement('a');
   link.href = url;
   link.download = 'ReHoMM4-' + new Date().toISOString().slice(0, 10) + '.h4backup';

@@ -2,11 +2,12 @@
 'use strict';
 const H4Saves = (() => {
   const maxBytes = 128 * 1024 * 1024, maxFiles = 1000, maxHeader = 1024 * 1024;
-  const magic = 'REHOMM4-SAVES-1';
+  const magic = 'REHOMM4-SAVES-2';
   const lockName = 'rehomm4-opfs-session';
   const installPath = ['ReHoMM4', 'player', 'data', 'h4', 'install'];
+  const reserved = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
   const validName = name => typeof name === 'string' && name.length <= 240 &&
-    /^[^.][^/\\\x00-\x1f\x7f:]*\.h4s$/i.test(name) && !/[. ]$/.test(name);
+    /^[^.][^/\\\x00-\x1f\x7f:]*\.h4s$/i.test(name) && !/[. ]$/.test(name) && !/[<>"|?*]/.test(name) && !reserved.test(name.split('.')[0]);
   const key = e => e.location + '/' + e.name.toLowerCase();
   async function directory(root, parts, create = false) {
     try {
@@ -47,9 +48,17 @@ const H4Saves = (() => {
     }
     return result;
   }
-  function encode(entries) {
-    const metadata = entries.map(({ location, name, size }) => ({ location, name, size }));
-    validate(metadata);
+  async function digest(file) {
+    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer())),
+      b => b.toString(16).padStart(2, '0')).join('');
+  }
+  async function encode(entries) {
+    validate(entries);
+    const metadata = [];
+    for (const { location, name, size, file } of entries) {
+      if (file.size !== size) throw new Error('Invalid save length.');
+      metadata.push({ location, name, size, sha256: await digest(file) });
+    }
     const header = new TextEncoder().encode(JSON.stringify({ format: magic, files: metadata }));
     if (header.length > maxHeader) throw new Error('Backup header exceeds limit.');
     const length = new Uint8Array(4);
@@ -78,11 +87,15 @@ const H4Saves = (() => {
     if (header?.format !== magic || validate(header.files) + 4 + len !== blob.size)
       throw new Error('Invalid or incomplete backup.');
     let offset = 4 + len;
-    return header.files.map(e => {
+    const decoded = [];
+    for (const e of header.files) {
       const file = blob.slice(offset, offset + e.size);
       offset += e.size;
-      return { location: e.location, name: e.name, size: e.size, file };
-    });
+      if (typeof e.sha256 !== 'string' || await digest(file) !== e.sha256)
+        throw new Error('Backup checksum mismatch.');
+      decoded.push({ location: e.location, name: e.name, size: e.size, file });
+    }
+    return decoded;
   }
   async function restore(root, entries) {
     validate(entries);

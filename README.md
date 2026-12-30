@@ -396,20 +396,49 @@ without the GPU and have one filter, so F10 does nothing there. Start the game w
 variable `H4_FILTER=<name>` (`nearest`, `bilinear`, `sharp`, `bicubic`, `lanczos`, `bicubic-sharp`,
 `fsr`) to set it regardless of what was chosen.
 
-## Desktop save backups
+## Startup save backups and portable export
 
-Before the first game start of each desktop app version (Mac, Linux/Steam Deck and Windows),
-ReHoMM4 copies its existing `.h4s` saves into `player/save-backups/before-<version>/`
-inside its data folder. The copies are separated into `install/` and `games/`, matching
-their original locations under `player/data/h4/install/`. The backup runs before save sync
-and does not replace existing saves or existing version snapshots. It does not back up game
-assets, settings or cloud files. If copying fails, no new complete snapshot is published and
-the log says why; close any other running game instances before upgrading.
+On Mac, Linux/Steam Deck, Windows, iPhone and iPad, the app snapshots local `.h4s`
+saves **at startup, before the game and built-in save sync start**. The first
+launch after installing an updated app also makes a generation (before that new
+version plays, not before installation). It keeps the five most recent distinct
+startup snapshots, skipping unchanged saves within one version. This is not
+in-game autosave rotation and it cannot recover progress since the last startup.
 
-To recover one of those files, close the game and pause save synchronization, copy it
-manually into the corresponding save directory under `player/data/h4/install/`, and use
-a new name ending in `.h4s` rather than replacing an existing save. The web start screen
-has a separate Save Manager for downloading and importing local browser saves.
+The desktop backup folder is `player/save-backups/` in the data directory.
+On iPhone/iPad it is `save-backups/` in the app's Documents folder, available
+through Files/Finder; the copies stay on the device until exported. Each
+completed generation has `install/` and `games/`, matching the original
+save locations below `player/data/h4/install/`. The operation copies only
+regular save files, up to 1000 files / 128 MB per generation, and never
+replaces a save. Only complete snapshots with ReHoMM4's marker are rotated.
+Copy any generation you want to keep permanently outside this folder.
+If a backup cannot be made, the log says why; the game continues without
+changing your existing saves. An interrupted `.pending` backup blocks another
+snapshot: close all instances, then move that incomplete folder elsewhere
+before trying again. Do not remove it while the game is running.
+
+**Desktop export/import:** with Python 3, from the source checkout, close the
+game, pause save synchronization, and use your actual player directory (see
+the table above):
+
+```sh
+python3 tools/save_manager.py --player-dir "/path/to/player" --game-closed export "my-saves.h4backup"
+python3 tools/save_manager.py --player-dir "/path/to/player" --game-closed import "my-saves.h4backup"
+```
+
+Add `--snapshot snapshot-…` after the export filename to export that named
+startup generation instead. The archive is compatible with the browser Save
+Manager and checks every file's SHA-256. Import refuses existing names, including
+case collisions; it does not replace them. The file system must support hard links
+for atomic publication; if it does not, the operation fails without overwriting.
+Alternatively, while the game is closed and sync paused, manually copy a
+snapshot's files to the corresponding saved-game directory under the overlay,
+using unused names ending in `.h4s`.
+
+Android and Switch startup snapshots are not yet enabled; Android starts
+its sync thread independently on activity creation. The browser has separate
+export/import buttons on its start screen.
 
 ## Saves on several devices
 

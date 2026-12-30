@@ -77,7 +77,7 @@ def main():
             # Malformed path and truncated data are rejected before creating any files.
             assert page.evaluate("""async () => {
                 const make = (name,size,bytes) => {
-                    const h=new TextEncoder().encode(JSON.stringify({format:'REHOMM4-SAVES-1',
+                    const h=new TextEncoder().encode(JSON.stringify({format:'REHOMM4-SAVES-2',
                       files:[{name,location:'games',size}]}));
                     const n=new Uint8Array(4);new DataView(n.buffer).setUint32(0,h.length,true);
                     return new Blob([n,h,bytes]);

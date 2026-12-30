@@ -46,7 +46,7 @@ function entry(location, name, data) {
   return {location, name, size:file.size, file};
 }
 function malformed(files, content) {
-  const header = new TextEncoder().encode(JSON.stringify({format:'REHOMM4-SAVES-1',files}));
+  const header = new TextEncoder().encode(JSON.stringify({format:'REHOMM4-SAVES-2',files}));
   const prefix = new Uint8Array(4);
   new DataView(prefix.buffer).setUint32(0, header.length, true);
   return new Blob([prefix,header,content]);
@@ -57,9 +57,12 @@ function malformed(files, content) {
   const entries = [entry('games','Тест.H4S','game'),entry('install','Campaign.h4s','campaign')];
   assert.equal(await S.restore(root, entries), 2);
   const files = await S.scan(root);
-  const backup = S.encode(files), decoded = await S.decode(backup);
+  const backup = await S.encode(files), decoded = await S.decode(backup);
   assert.deepEqual(await Promise.all(decoded.map(async x=>[x.name, await x.file.text()])),
     [['Campaign.h4s','campaign'],['Тест.H4S','game']]);
+  const bytes = new Uint8Array(await backup.arrayBuffer());
+  bytes[bytes.length - 1] ^= 1;
+  await assert.rejects(S.decode(new Blob([bytes])), /checksum mismatch/);
   const fresh = new Dir();
   assert.equal(await S.restore(fresh,decoded),2);
   assert.equal(await S.scan(fresh).then(x=>x.length),2);
