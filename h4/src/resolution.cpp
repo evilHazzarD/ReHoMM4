@@ -61,6 +61,12 @@
 #include "runtime/hle/ddraw_impl.h"
 #include "runtime/hle/present.h"
 #include "runtime/hle/user32_window.h"
+#if defined(__ANDROID__) || (defined(__APPLE__) && (TARGET_OS_IOS || defined(H4_DESKTOP_APP))) || \
+    defined(H4_LINUX_APP) || defined(H4_WINDOWS_APP) || defined(H4_SWITCH_APP)
+#define H4_CONTINUE_GAME 1
+#include "continue_save.h"
+#include "runtime/hle/kernel32_state.h"
+#endif
 #include "runtime/log.h"
 #include "runtime/runtime.h"
 
@@ -1222,6 +1228,149 @@ bool MainMenuAlone() {
   return menu && !other;
 }
 
+#if defined(H4_CONTINUE_GAME)
+// Verified against GOG Complete 76223. Use only its native main-menu Load
+// Game command and the file dialog's original row double-click handler.
+// This also retains its header parser, modal result and normal game loader.
+constexpr uint32_t kContinueLoadDialog = 0x986E54;
+constexpr uint32_t kContinueLoadCommand = 0x7744D0;
+constexpr uint32_t kContinueDoubleClick = 0x6B1170;
+namespace cs = h4::continue_save;
+std::optional<cs::Candidate> g_continue_candidate, g_continue_pending;
+cs::Cache g_continue_cache;
+bool g_continue_call = false;
+
+uint32_t ContinueMenu() {
+  const uint32_t top = Rd32(kTopWindow);
+  uint32_t menu = 0;
+  if (!top || !MainMenuAlone()) return 0;
+  ForChildren(top,[&](uint32_t w) {
+    if (GPtr(w+kVisible)[0] && Rd32(w)==kMainMenuVtable) menu = w;
+  });
+  return menu;
+}
+
+void RefreshContinue() {
+  if (g_continue_call || !ContinueMenu()) {
+    h4::SetContinueAvailable(false);
+    g_continue_candidate.reset();
+    g_continue_cache.clear();
+    return;
+  }
+  static auto next = std::chrono::steady_clock::time_point{};
+  const auto now = std::chrono::steady_clock::now();
+  if (now < next) return;
+  next = now + std::chrono::seconds(2);
+  const auto root = GuestGameDir();
+  std::vector<std::pair<cs::fs::path,bool>> folders;
+  for (bool games : {true,false})
+    for (const auto& d : HostDirs(root + (games ? "\\games" : ""))) folders.emplace_back(d,games);
+  // Avoid retaining unbounded history while the menu stays open.
+  if (g_continue_cache.size() > 4096) g_continue_cache.clear();
+  try { g_continue_candidate = cs::Latest(folders,g_continue_cache); }
+  catch (const cs::fs::filesystem_error&) { g_continue_candidate.reset(); }
+  h4::SetContinueAvailable(bool(g_continue_candidate));
+}
+
+std::string ContinueString(uint32_t p) {
+  const auto data = Rd32(p+4), len = Rd32(p+8);
+  if (!data || len == 0 || len > 1024) return {};
+  return std::string(reinterpret_cast<const char*>(GPtr(data)),len);
+}
+std::string ContinueFolder(std::string path) {
+  std::replace(path.begin(),path.end(),'/','\\');
+  while (path.size()>3 && path.back()=='\\') path.pop_back();
+  return cs::Lower(path);
+}
+
+// Only the pending command's active dialog, with no other visible window
+// over it. Support the modal as a top-level sibling or as a menu child.
+uint32_t ContinueDialog() {
+  const uint32_t top = Rd32(kTopWindow);
+  if (!top) return 0;
+  uint32_t dialog = 0;
+  bool other = false;
+  auto inspect = [&](uint32_t w) {
+    if (!GPtr(w+kVisible)[0] || Rd32(w)==kCursorWindowVtable) return;
+    if (Rd32(w)==kContinueLoadDialog && !dialog) dialog = w;
+    else other = true;
+  };
+  ForChildren(top,[&](uint32_t w) {
+    if (!GPtr(w+kVisible)[0] || Rd32(w)==kCursorWindowVtable) return;
+    if (Rd32(w)==kMainMenuVtable) {
+      ForChildren(w,[&](uint32_t child) {
+        if (Rd32(child)==kContinueLoadDialog) inspect(child);
+      });
+    } else inspect(w);
+  });
+  if (other || !dialog || !GPtr(dialog+0x5D)[0] || Rd32(dialog+0x0C)) return 0;
+  return dialog;
+}
+
+int ContinueRow(uint32_t dialog,const std::string& name,bool directory,const cs::Candidate* file = nullptr) {
+  const uint32_t begin = Rd32(dialog+0x100), end = Rd32(dialog+0x104);
+  constexpr uint32_t stride = 0xCC;
+  if (!begin || end<begin || (end-begin)%stride || (end-begin)/stride>100000 || Rd32(dialog+0x124)) return -1;
+  int result = -1;
+  for (uint32_t p=begin; p<end; p+=stride) {
+    if ((GPtr(p)[0]!=0)!=directory || ContinueString(p+4)!=name) continue;
+    // The original getter appends .h4s. Verify that native resolution will
+    // open the exact preflighted host path, not a masked/case-alias file.
+    if (file) {
+      const std::string guest = ContinueString(dialog+0x10C)+"\\"+name+".h4s";
+      if (cs::fs::path(HostPath(guest)).lexically_normal()!=file->path.lexically_normal()) continue;
+    }
+    if (result>=0) return -1;
+    result=int((p-begin)/stride);
+  }
+  return result;
+}
+
+void ContinueClick(::recomp::Ctx& c,uint32_t dialog,int row) {
+  const auto saved=c;
+  c.ecx=dialog;
+  CallGuest(c,kContinueDoubleClick,{0,uint32_t(row)});
+  c=saved;
+}
+
+void ContinuePass(::recomp::Ctx& c) {
+  if (g_continue_call) {
+    if (!g_continue_pending) return;
+    const uint32_t dlg=ContinueDialog();
+    // Exactly one attempt in the first nested modal pass; never queue an
+    // automatic accept after a player cancellation or subsequent selection.
+    const auto candidate=*g_continue_pending;
+    g_continue_pending.reset();
+    if (!dlg || !cs::Valid(candidate)) return;
+    const auto root=ContinueFolder(GuestGameDir());
+    const auto wanted=root+(candidate.games ? "\\games" : "");
+    auto folder=ContinueFolder(ContinueString(dlg+0x10C));
+    if (folder!=wanted) {
+      // Both native directories are allowed, but never explore others.
+      if (folder!=root && folder!=root+"\\games") return;
+      const int row=ContinueRow(dlg,candidate.games ? "games" : "..",true);
+      if (row<0) return;
+      ContinueClick(c,dlg,row);
+      if (ContinueDialog()!=dlg || ContinueFolder(ContinueString(dlg+0x10C))!=wanted) return;
+    }
+    const int row=ContinueRow(dlg,candidate.path.stem().string(),false,&candidate);
+    if (row>=0 && cs::Current(candidate)) ContinueClick(c,dlg,row);
+    return;
+  }
+  if (!h4::TakeContinueRequest() || !g_continue_candidate) return;
+  const uint32_t menu=ContinueMenu();
+  if (!menu || !cs::Current(*g_continue_candidate)) return;
+  g_continue_pending=g_continue_candidate;
+  g_continue_call=true;
+  const auto saved=c;
+  c.ecx=menu;
+  CallGuest(c,kContinueLoadCommand,{0x8060});
+  c=saved;
+  g_continue_pending.reset();
+  g_continue_call=false;
+}
+#endif
+
 // ---- the random map generator in the scenario list (random_map_ui.h)
 //
 // t_new_map_dialog (New Game > Scenario): +0x110 the folder it lists, an MSVC string ({allocator,
@@ -2024,6 +2173,12 @@ void f_008D1360(::recomp::Ctx& c) {
   FollowDock(c);
 #endif
   KeepWide(c);
+#if defined(H4_CONTINUE_GAME)
+  // Process the request against the candidate that was actually displayed,
+  // before discovering any newly synced files for the next menu frame.
+  ContinuePass(c);
+  RefreshContinue();
+#endif
   KeepScreenKeyboard();
   if (GpuCursorOn()) GpuCursorPlace();
   f_008D1360_lifted(c);

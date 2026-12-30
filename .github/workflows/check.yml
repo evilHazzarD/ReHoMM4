@@ -60,6 +60,8 @@ jobs:
           "$work/test_save_backup" "$work/player"
           node tests/scripts/test_web_save_manager.js
           python3 tests/scripts/test_save_manager.py
+      - name: Continue Game save preflight
+        run: bash tests/scripts/continue_save.sh
       - name: default manual save name
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror -Ih4/src tests/save_name/check.cpp -o /tmp/check-save-name

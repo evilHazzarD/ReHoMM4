@@ -505,6 +505,18 @@ without the GPU and have one filter, so F10 does nothing there. Start the game w
 variable `H4_FILTER=<name>` (`nearest`, `bilinear`, `sharp`, `bicubic`, `lanczos`, `bicubic-sharp`,
 `fsr`) to set it regardless of what was chosen.
 
+## Continue Game
+
+In the app main menu, **Continue Game** is offered when a recent `.h4s` in the
+original game directory or `games/` passes a read-only gzip integrity and save
+header check. It includes valid autosaves, but not temporary files, symlinks,
+or nested backup folders. One click invokes the original Load Game command,
+selects the exact save if the original dialog also accepts its header, and uses
+its normal loading path. If the selection cannot be safely matched, the normal
+load dialog remains available. No game is automatically loaded at startup, and
+this check does not repair saves or guarantee that every valid header has a
+semantically intact game state.
+
 ## Startup save backups and portable export
 
 On Mac, Linux/Steam Deck, Windows, Android, iPhone and iPad, the app snapshots local `.h4s`

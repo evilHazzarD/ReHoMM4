@@ -32,6 +32,8 @@ void SetLanguageChoice(const std::string& lang, const std::string& saved_path);
 // Shows or hides it, its top-right corner at (x, y) in the game's frame (pixels; ☕ and ☁️ left
 // of it); called on every main loop pass. (`left`: the menu's top-left corner's frame x, unused.)
 void ShowLanguageButton(bool shown, int x, int y, int left = -1);
+void SetContinueAvailable(bool available);
+bool TakeContinueRequest();
 // The Mac, Linux and Android apps: the app started again as it was (a new language applied at its
 // start).
 void RestartApp();
@@ -58,6 +60,8 @@ void StartSaveSync(const std::string& data_dir);
 // Elsewhere (the plain desktop builds) no button.
 inline void SetLanguageChoice(const std::string&, const std::string&) {}
 inline void ShowLanguageButton(bool, int, int, int = -1) {}
+inline void SetContinueAvailable(bool) {}
+inline bool TakeContinueRequest() { return false; }
 #endif
 
 }  // namespace h4
