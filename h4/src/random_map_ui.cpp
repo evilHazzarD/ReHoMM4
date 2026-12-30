@@ -1,5 +1,6 @@
 // The random map generator in the scenario list (random_map_ui.h).
 #include "random_map_ui.h"
+#include "army_tap.h"
 
 #include <SDL3/SDL.h>
 #include <sys/stat.h>
@@ -202,6 +203,8 @@ void LoadTemplates(const std::string& list_folder) {
   g_panel.SetTemplates(std::move(list));
 }
 
+std::atomic<bool> g_redraw_requested{false};
+
 void WakeIdleGame();  // (below)
 
 void Load() {
@@ -307,6 +310,15 @@ int g_px = -1, g_py = -1;
 // x86recomp's test input (<ID>_TEST_INPUT "pointer"): places in the frame's pixels already.
 constexpr SDL_MouseID kTestPointer = 0xD51D51;
 
+// Where the pointer is in the window, from the moves the game is given (OnInput): touches and the
+// gamepad's pointer move it with no move of SDL's own mouse, whose SDL_GetMouseState stays at 0, 0
+// (a wake there put the game's pointer in the corner). -1 until a move.
+std::atomic<float> g_win_x{-1}, g_win_y{-1};
+void PointerNow(float* x, float* y) {
+  *x = g_win_x.load(), *y = g_win_y.load();
+  if (*x < 0 || *y < 0) SDL_GetMouseState(x, y);
+}
+
 // The game waits for its input between frames when nothing moves: an event the panel takes (the
 // game never sees it) would show only with the next one. A pointer move where it is, after it, has
 // the game run its loop (and the panel drawn) at once.
@@ -318,7 +330,7 @@ void WakeGame(const SDL_Event& e) {
   m.motion.which = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP ? e.button.which : 0;
   if (m.motion.which == kTestPointer) return;  // (a test's input: its own pace)
   float x = 0, y = 0;
-  SDL_GetMouseState(&x, &y);
+  PointerNow(&x, &y);
   m.motion.x = x;
   m.motion.y = y;
   SDL_PushEvent(&m);
@@ -328,6 +340,7 @@ void WakeGame(const SDL_Event& e) {
 // scenario list just opened): the game, idle and waiting for input (the phones), would show it
 // only after a touch. A pointer move where the pointer is has it draw a frame. Any thread.
 void WakeIdleGame() {
+  g_redraw_requested = true;
   SDL_Window* w = SDL_GetMouseFocus();
   if (!w) w = SDL_GetKeyboardFocus();
   if (!w) return;
@@ -335,14 +348,35 @@ void WakeIdleGame() {
   m.type = SDL_EVENT_MOUSE_MOTION;
   m.motion.windowID = SDL_GetWindowID(w);
   float x = 0, y = 0;
-  SDL_GetMouseState(&x, &y);
+  PointerNow(&x, &y);
   m.motion.x = x;
   m.motion.y = y;
   SDL_PushEvent(&m);
 }
 
+std::atomic<bool (*)(const SDL_Event&)> g_menu_input{nullptr};  // SetMenuInputHook's
+
 bool OnInput(const SDL_Event& e) {
-  const bool taken = OnInputLocked(e);
+  if (e.type == SDL_EVENT_MOUSE_MOTION && e.motion.which != kTestPointer) {
+    g_win_x = e.motion.x;
+    g_win_y = e.motion.y;
+  }
+  bool taken = false;
+  if (const auto menu = g_menu_input.load()) taken = menu(e);
+  if (!taken) {
+    taken = OnInputLocked(e);
+    if (taken) g_redraw_requested = true;
+  }
+  if (!taken && (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP ||
+                 e.type == SDL_EVENT_MOUSE_MOTION)) {
+    // (a press or release: where the last move left the pointer, in the frame)
+    int fx = -1, fy = -1;
+    if (e.type != SDL_EVENT_MOUSE_MOTION) {
+      std::lock_guard<std::mutex> l(g_mu);
+      fx = g_px, fy = g_py;
+    }
+    taken = ArmyTapInput(e, fx, fy);
+  }
   if (taken && (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP ||
                 e.type == SDL_EVENT_KEY_DOWN))
     WakeGame(e);
@@ -554,6 +588,8 @@ bool RemoveSelected(const std::string& folder) {
 
 }  // namespace
 
+bool TakeRandomMapRedraw() { return g_redraw_requested.exchange(false); }
+
 bool RandomMapTyping() {
   std::lock_guard<std::mutex> lock(g_mu);
   return g_shown && g_open && g_panel.typing();
@@ -572,7 +608,13 @@ bool IsRandomMapsFolder(const std::string& folder) {
 // The game's data read on a thread of its own, once (any thread may ask first).
 void StartLoading() {
   int idle = 0;
+#if defined(H4_SWITCH_APP)
+  // No thread on the Switch: Astris aborts (or hangs on a black screen) when this one runs, so the
+  // game's data is read here, in the caller's frame, once (about 300 ms).
+  if (g_load.compare_exchange_strong(idle, 1)) Load();
+#else
   if (g_load.compare_exchange_strong(idle, 1)) std::thread(Load).detach();
+#endif
 }
 
 const random_map::Image* AdventureRightBorder() {
@@ -583,6 +625,28 @@ const random_map::Image* AdventureRightBorder() {
 const random_map::Image* AdventureTopStrip() {
   StartLoading();
   return g_load >= 2 && g_data->top_strip.w > 0 ? &g_data->top_strip : nullptr;
+}
+
+void SetMenuInputHook(bool (*hook)(const SDL_Event&)) {
+  g_menu_input = hook;
+  recomp::SetAppInputHook(OnInput);  // (RandomMapPass sets it too)
+}
+
+const GameDialogArt* DialogArt() {
+  StartLoading();
+  if (g_load < 2) return nullptr;
+  static GameDialogArt art = [] {
+    GameDialogArt a;
+    if (g_data->parchment.w > 0) a.parchment = &g_data->parchment;
+    if (g_data->dialog.w > 0) a.dialog = &g_data->dialog;
+    const auto up = g_data->button.find("released"), down = g_data->button.find("pressed");
+    if (up != g_data->button.end() && down != g_data->button.end()) {
+      a.button_up = &up->second;
+      a.button_down = &down->second;
+    }
+    return a;
+  }();
+  return &art;
 }
 
 const random_map::Font* GameFont(int size) {
