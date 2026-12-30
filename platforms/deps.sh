@@ -9,6 +9,7 @@
 #   platforms/deps.sh linux      x86-64 (Steam Deck), glibc 2.36+, cross-built against a Debian sysroot
 #   platforms/deps.sh linux-arm64  the same for 64-bit ARM
 #   platforms/deps.sh windows-x86_64  64-bit Windows, cross-built with Homebrew mingw-w64
+#   platforms/deps.sh windows-arm64   Windows on ARM, cross-built with llvm-mingw (platforms/env.sh)
 #   platforms/deps.sh macos-arm64    the Mac app, Apple Silicon, macOS 13+
 #   platforms/deps.sh macos-x86_64   the Mac app, Intel, macOS 13+
 #   platforms/deps.sh switch     Nintendo Switch homebrew (devkitPro's SDL3 branch, no SDL_GPU)
@@ -68,9 +69,12 @@ cmake_dep() {  # name srcdir extra-args...
 }
 
 say "SDL3 $SDL_V"
+SDL_SWITCH_TOUCH_PATCH="$ROOT/platforms/switch/sdl-touch.patch"
+SDL_SWITCH_TOUCH_STAMP="$PREFIX/share/sdl-touch.patch"
 SDL_SWITCH2_PATCH="$ROOT/platforms/switch/sdl-switch2-display.patch"
 SDL_SWITCH2_STAMP="$PREFIX/share/sdl-switch2-display.patch"
 if ! done_or_force "$PREFIX/lib/cmake/SDL3/SDL3Config.cmake" ||
+   { [[ $TARGET == switch* ]] && ! cmp -s "$SDL_SWITCH_TOUCH_PATCH" "$SDL_SWITCH_TOUCH_STAMP"; } ||
    { [[ $TARGET == switch2 ]] && ! cmp -s "$SDL_SWITCH2_PATCH" "$SDL_SWITCH2_STAMP"; }; then
   SDL_SRC="$SRC/SDL3-$SDL_V"
   if [[ $TARGET == switch* ]]; then
@@ -83,13 +87,15 @@ if ! done_or_force "$PREFIX/lib/cmake/SDL3/SDL3Config.cmake" ||
     curl -fsSL -o "$SRC/SDL3-$SDL_V.tar.gz" \
       "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_V/SDL3-$SDL_V.tar.gz"
     tar -xzf "$SRC/SDL3-$SDL_V.tar.gz" -C "$SRC" && rm "$SRC/SDL3-$SDL_V.tar.gz"; }
-  if [[ $TARGET == switch2 ]]; then
-    SDL_SWITCH2_SRC="$MOBILE_CACHE/sdl-source"
-    mkdir -p "$SDL_SWITCH2_SRC"
-    cp -R "$SDL_SRC/." "$SDL_SWITCH2_SRC/"
-    SDL_SRC="$SDL_SWITCH2_SRC"
-    cp "$SDL_SWITCH2_PATCH" "$SDL_SRC/rehomm4-switch2-display.patch"
-    patch -s -p1 -d "$SDL_SRC" < "$SDL_SRC/rehomm4-switch2-display.patch"
+  if [[ $TARGET == switch* ]]; then
+    SDL_SWITCH_SRC="$MOBILE_CACHE/sdl-source"
+    mkdir -p "$SDL_SWITCH_SRC"
+    cp -R "$SDL_SRC/." "$SDL_SWITCH_SRC/"
+    SDL_SRC="$SDL_SWITCH_SRC"
+    patch -s -p1 -d "$SDL_SRC" < "$SDL_SWITCH_TOUCH_PATCH"
+    if [[ $TARGET == switch2 ]]; then
+      patch -s -p1 -d "$SDL_SRC" < "$SDL_SWITCH2_PATCH"
+    fi
   fi
   # iOS: static (an app's frameworks need their own bundle); Android: libSDL3.so, which SDLActivity loads.
   if [[ $TARGET == ios || $TARGET == macos-* || $TARGET == switch* ]]; then sdl_shared=(-DSDL_SHARED=OFF -DSDL_STATIC=ON)
@@ -108,8 +114,11 @@ if ! done_or_force "$PREFIX/lib/cmake/SDL3/SDL3Config.cmake" ||
     fi
     cmake_dep sdl3 "$SDL_SRC" "${sdl_shared[@]}" -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF \
     -DSDL_TEST_LIBRARY=OFF )
+  if [[ $TARGET == switch* ]]; then
+    cp "$SDL_SWITCH_TOUCH_PATCH" "$SDL_SWITCH_TOUCH_STAMP"
+  fi
   if [[ $TARGET == switch2 ]]; then
-    cp "$SDL_SRC/rehomm4-switch2-display.patch" "$SDL_SWITCH2_STAMP"
+    cp "$SDL_SWITCH2_PATCH" "$SDL_SWITCH2_STAMP"
   fi
 fi
 echo "sdl3: ok"
@@ -171,17 +180,21 @@ if [[ $TARGET == windows-* ]] && ! done_or_force "$PREFIX/include/zlib.h"; then
   echo "zlib: ok"
 fi
 say "innoextract $INNO_V (library)"
-if ! done_or_force "$PREFIX/lib/librecomp_innoextract.a"; then
+# (rebuilt when its patches change: the hash beside the library)
+INNO_PATCHES="$(cat "$ROOT"/libs/innoextract/patches/*.patch "$ROOT"/libs/innoextract/lib-patches/*.patch | shasum -a 256 | cut -c1-64)"
+if ! done_or_force "$PREFIX/lib/librecomp_innoextract.a" ||
+   [[ "$(cat "$PREFIX/lib/librecomp_innoextract.patches" 2>/dev/null)" != "$INNO_PATCHES" ]]; then
   fetch_sha "https://constexpr.org/innoextract/files/innoextract-$INNO_V.tar.gz" "$INNO_SHA"
   fetch_sha "https://archives.boost.io/release/1.89.0/source/$BOOST_DIR.tar.bz2" "$BOOST_SHA"
   fetch_sha "https://github.com/tukaani-project/xz/releases/download/v$XZ_V/xz-$XZ_V.tar.gz" "$XZ_SHA"
   INNO="$SRC/innoextract-$INNO_V"
-  if [[ ! -f "$INNO/.patched" ]]; then
+  # (.patched holds the patches' hash: a changed or added patch extracts the source again)
+  if [[ "$(cat "$INNO/.patched" 2>/dev/null)" != "$INNO_PATCHES" ]]; then
     rm -rf "$INNO"; tar -xzf "$SRC/innoextract-$INNO_V.tar.gz" -C "$SRC"
     for p in "$ROOT"/libs/innoextract/patches/*.patch "$ROOT"/libs/innoextract/lib-patches/*.patch; do
       patch -s -p1 -d "$INNO" < "$p"
     done
-    touch "$INNO/.patched"
+    echo "$INNO_PATCHES" > "$INNO/.patched"
   fi
   # Boost: only the headers and the two libraries' sources (the archive is 150 MB).
   [[ -d "$SRC/$BOOST_DIR/libs/iostreams/src" ]] || tar -xjf "$SRC/$BOOST_DIR.tar.bz2" -C "$SRC" \
@@ -203,6 +216,7 @@ if ! done_or_force "$PREFIX/lib/librecomp_innoextract.a"; then
   cmake_dep innoextract "$ROOT/libs/innoextract/lib" -DINNOEXTRACT_SRC="$INNO" \
     -DBOOST_SRC="$SRC/$BOOST_DIR" -DLZMA_INCLUDE="$SRC/xz-$XZ_V/src/liblzma/api" "${bz[@]}" \
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+  echo "$INNO_PATCHES" > "$PREFIX/lib/librecomp_innoextract.patches"
 fi
 echo "innoextract: ok"
 echo "deps ($TARGET): $PREFIX"

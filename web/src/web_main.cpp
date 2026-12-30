@@ -235,7 +235,7 @@ int main(int argc, char** argv) {
   // Keys go to the game only while the canvas has the focus (the page's own controls keep theirs).
   SDL_SetHint(SDL_HINT_EMSCRIPTEN_KEYBOARD_ELEMENT, "#canvas");
   SDL_SetHint(SDL_HINT_EMSCRIPTEN_CANVAS_SELECTOR, "#canvas");
-  chdir("/");  // ui/ (menu_button_linux.cpp's UiDir falls back to it relative)
+  chdir("/");
   std::printf("h4-web: starting (storage: %s)\n", kept ? "OPFS" : "memory");
   std::fflush(stdout);
   const int code = h4_game_main(argc, argv);
@@ -250,7 +250,8 @@ namespace h4 {
 void RestartApp() {
   std::printf("h4: restarting\n");
   std::fflush(nullptr);
-  MAIN_THREAD_ASYNC_EM_ASM({ location.reload(); });
+  // (index.html: the page again, at Play, saying why)
+  MAIN_THREAD_ASYNC_EM_ASM({ sessionStorage.setItem('h4-restart', '1'); location.reload(); });
   // The page goes; this thread waits for it instead of drawing on.
   for (;;) sleep(1);  // a worker may block
 }
