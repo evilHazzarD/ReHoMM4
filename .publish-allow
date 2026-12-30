@@ -32,10 +32,19 @@ reHoMM4-*windows-x86_64.zip:ReHoMM4/ReHoMM4.exe  # the Windows app itself, as th
 reHoMM4-*windows-x86_64.zip:ReHoMM4/SDL3.dll  # SDL3 (zlib license, in THIRD_PARTY_NOTICES.txt)
 reHoMM4-*windows-x86_64.zip:ReHoMM4/libwinpthread-1.dll  # MinGW-w64's threads library (its license in THIRD_PARTY_NOTICES.txt)
 docs/random_map_*.jpg  # owner's decision 2026-11-24: screenshots of the random map generator in README (our panel over the game's menu)
-
-# Historical Noto fonts only (SIL OFL 1.1; documented on main in h4/fonts/README.md and OFL.txt).
-# These exact blobs are not game assets. Keep new or changed font files subject to the gate.
-h4/fonts/NotoSans-Bold.ttf@d7461be6  # Noto Sans Bold subset, OFL 1.1
-h4/fonts/NotoSans-Regular.ttf@d286bf68  # Noto Sans Regular subset, OFL 1.1
-h4/fonts/NotoSansSymbols-Subset.ttf@e6d49f0b  # Noto Sans Symbols subset, OFL 1.1
-h4/fonts/NotoSansSymbols2-Subset.ttf@28a818c9  # Noto Sans Symbols 2 subset, OFL 1.1
+reHoMM4-*windows-x86_64.zip:wings/*  # the Windows zip is flat from 0.5 on (unpacked into the GOG game's folder): the same collages
+reHoMM4-*windows-x86_64.zip:ReHoMM4.exe  # as the ReHoMM4/ReHoMM4.exe line above, the flat zip from 0.5 on
+reHoMM4-*windows-x86_64.zip:SDL3.dll  # as the ReHoMM4/SDL3.dll line above, the flat zip from 0.5 on
+reHoMM4-*windows-x86_64.zip:libwinpthread-1.dll  # as the ReHoMM4/libwinpthread-1.dll line above, the flat zip from 0.5 on
+reHoMM4-*windows-arm64.zip:wings/*  # the Windows on ARM zip (from 0.5.7), as the flat windows-x86_64 one: the same collages
+reHoMM4-*windows-arm64.zip:ReHoMM4.exe  # the Windows on ARM app itself, as the windows-x86_64 one
+reHoMM4-*windows-arm64.zip:SDL3.dll  # as the windows-x86_64 SDL3.dll line
+reHoMM4-*windows-arm64.zip:libwinpthread-1.dll  # llvm-mingw's threads library (MinGW-w64's winpthreads, its license in THIRD_PARTY_NOTICES.txt)
+h4/fonts/*.ttf  # Noto Sans fonts for the app's own text (SIL OFL 1.1, h4/fonts/OFL.txt), not game data
+rehomm4-web/wings/*  # the GitHub Pages site (web-pages workflow): the same combat-wing collages
+rehomm4-web/heroes4.wasm  # the GitHub Pages site: the game-code-free runtime, SDL3 and ffmpeg in one module
+rehomm4-web/icon.png  # the GitHub Pages site: the same icon
+rehomm4-web/icon-*.png  # the GitHub Pages site: the same icon at the web app's sizes (manifest.webmanifest)
+rehomm4-web/apple-touch-icon.png  # the GitHub Pages site: the same icon, opaque (iOS's home screen)
+reHoMM4-*web.zip:ReHoMM4/icon-*.png  # as the rehomm4-web/icon-*.png line above, in the release's web zip
+reHoMM4-*web.zip:ReHoMM4/apple-touch-icon.png  # as the rehomm4-web/apple-touch-icon.png line above

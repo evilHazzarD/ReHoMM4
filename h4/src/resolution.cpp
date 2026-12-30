@@ -27,9 +27,11 @@
 // those run with the top window back at the layout rectangle.
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <chrono>
 #include <map>
 #include <string>
@@ -38,6 +40,9 @@
 #include <set>
 
 #include <SDL3/SDL.h>
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #if defined(__EMSCRIPTEN__)
 #include <emscripten.h>
 #endif
@@ -56,6 +61,13 @@
 #include "runtime/hle/present.h"
 #include "runtime/log.h"
 #include "runtime/runtime.h"
+
+// The game's Options dialog chooses the layout (800x600, 1024x768 or 1280x1024; renderer.h's
+// LoadLayout keeps it) in the apps (not the plain recompiled build, which has no player folder).
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IOS) || \
+    defined(H4_SWITCH_APP) || defined(H4_DESKTOP_APP) || defined(H4_WINDOWS_APP)
+#define H4_LAYOUT_CHOICE 1
+#endif
 
 namespace recomp::gen {
 
@@ -80,10 +92,36 @@ void f_008D0C70_lifted(::recomp::Ctx& c);
 void f_00720530_lifted(::recomp::Ctx& c);
 void f_0071E6D0_lifted(::recomp::Ctx& c);
 void f_0063B840_lifted(::recomp::Ctx& c);
+void f_00584260_lifted(::recomp::Ctx& c);
 
 namespace {
 
-constexpr int kLayoutW = 1280, kLayoutH = 1024;
+// The layout every screen is laid out in, centred (H4_LAYOUT: 1280, 1280x1024, the default, or
+// 1024, the game's 1024x768: everything a quarter larger on the same screen).
+int kLayoutW = 1280, kLayoutH = 1024;
+
+// The adventure frame's parts in that layout (layers.adventure.<width>), in the frame's coordinates:
+// where the right-hand panel (the right dragon column) starts, where the left edge ends, the
+// horizontal strips (left, top, bottom: their right ends vary) stretched over the widened width, and
+// how many rows at the top and the bottom are its thin gold lines (PaintDirty).
+struct FrameParts {
+  int panel, left;
+  struct Strip { int l, t, b; } strips[4];
+  int top_rows, bottom_rows;
+  // The widened map window's top and bottom (0: its own): clear of those gold lines, which are
+  // painted over the stretched part after the frame. 1024's map runs 9 rows under the top one and 5
+  // under the bottom one: redrawn, it painted over them, and they flickered.
+  int map_top, map_bottom;
+  // What else is over the map: 1280's and 1024's are the left dragons' ornaments (kept by the left
+  // edge); 800's (no dragons) its resource bar (whole, or only the gold), docked at the map's
+  // bottom right corner.
+  bool inner_left;
+};
+constexpr FrameParts kFrame1280{880, 58, {{0, 16, 80}, {58, 964, 1016}, {0, 0, 16}, {58, 1016, 1024}}, 17, 15, 0, 0, true};
+constexpr FrameParts kFrame1024{631, 21, {{20, 9, 75}, {0, 683, 756}, {21, 0, 9}, {0, 756, 768}}, 18, 17, 18, 751, true};
+// (800's frame has no dragons: plain gold lines all round)
+constexpr FrameParts kFrame800{480, 21, {{20, 11, 20}, {0, 577, 594}, {21, 0, 11}, {0, 594, 600}}, 20, 19, 20, 581, false};
+const FrameParts& Frame() { return kLayoutW == 1024 ? kFrame1024 : kLayoutW == 800 ? kFrame800 : kFrame1280; }
 constexpr uint32_t kSetRect = 0x71EEE0;  // window::move(const RECT*, bool repaint), thiscall
 constexpr uint32_t kTopWindow = 0xABACF4;
 constexpr uint32_t kScreenW = 0xAD2508;  // the size set_mode last set
@@ -94,26 +132,88 @@ constexpr uint32_t kMapResize = 0x4F5480;   // adventure_map_window::on_size(con
 struct Screen {
   int w = 0, h = 0;  // 0: the game's own sizes
   bool wide = false;
+  // The app sizes the screen to the display (RESOLUTION=wide): the Options dialog's
+  // 800 / 1024 / 1280 switch the layout, wide or not (a 4:3 screen, 1024x768 at the 1024
+  // layout, is not wide: its choice was shown disabled).
+  bool layouts = false;
 };
 
-const Screen& TheScreen() {
+// "wide": the layout's height at the host display's aspect.
+void WideSize(Screen* r) {
+  int dw = 0, dh = 0;
+  DesktopSize(&dw, &dh);
+  r->h = kLayoutH;
+  r->w = dh > 0 ? int(int64_t(dw) * kLayoutH / dh) & ~1 : kLayoutW;
+  // Never narrower than the layout (a page or screen held upright: the game drew nothing in a
+  // 636x768 screen); then the layout's own size, shown with bars.
+  r->w = std::max(r->w, kLayoutW);
+}
+
+Screen& MutableScreen() {
   static Screen s = [] {
     Screen r;
+    if (const char* l = Env("LAYOUT"); l && !std::strncmp(l, "1024", 4)) {
+      kLayoutW = 1024, kLayoutH = 768;
+    } else if (l && !std::strncmp(l, "800", 3)) {
+      kLayoutW = 800, kLayoutH = 600;
+    } else if (l && !std::strcmp(l, "desktop")) {
+      // A desktop's (and a computer's browser's) default: 1280x1024 where the screen has the
+      // pixels for it (its usable height in its own pixels, not points: a Retina or 150% screen
+      // shows 1280x1024 sharper than 1024x768 stretched; a window's title and the menu bar or task
+      // bar left out), else 1024x768.
+      int dw = 0, dh = 0;
+      DesktopSize(&dw, &dh);  // (SDL's video up)
+      int pixels = 0;
+#if defined(__EMSCRIPTEN__)
+      // (SDL gives the browser's screen in CSS pixels and no scale)
+      pixels = MAIN_THREAD_EM_ASM_INT({ return Math.round(screen.availHeight * (devicePixelRatio || 1)); });
+#else
+      const SDL_DisplayID display = SDL_GetPrimaryDisplay();
+      SDL_Rect u{};
+      if (SDL_GetDisplayUsableBounds(display, &u)) {
+        // (Windows and Linux say the desktop's zoom as the content scale, a Mac its Retina as the
+        // mode's pixel density)
+        float scale = std::max(1.0f, SDL_GetDisplayContentScale(display));
+        if (const SDL_DisplayMode* m = SDL_GetDesktopDisplayMode(display)) scale = std::max(scale, m->pixel_density);
+        pixels = int(float(u.h) * scale + 0.5f);
+      }
+#endif
+      const bool room = pixels <= 0 || pixels >= 1024;
+      if (!room) kLayoutW = 1024, kLayoutH = 768;
+      WarnF("h4: layout %dx%d (the screen's usable height %d pixels)\n", kLayoutW, kLayoutH, pixels);
+    }
     const char* e = Env("RESOLUTION");
     if (!e) return r;
     if (!std::strcmp(e, "wide")) {
-      int dw = 0, dh = 0;
-      DesktopSize(&dw, &dh);
-      r.h = kLayoutH;
-      r.w = dh > 0 ? int(int64_t(dw) * kLayoutH / dh) & ~1 : kLayoutW;
+      WideSize(&r);
+      r.layouts = true;
     } else if (std::sscanf(e, "%dx%d", &r.w, &r.h) != 2) {
       r.w = r.h = 0;
     }
     r.wide = r.w > kLayoutW && r.h >= kLayoutH;
-    WarnF("h4: screen %dx%d%s\n", r.w, r.h, r.wide ? " (wide: 1280x1024 interface centred)" : "");
+    WarnF("h4: screen %dx%d%s%dx%d%s\n", r.w, r.h, r.wide ? " (wide: " : "", r.wide ? kLayoutW : 0,
+          r.wide ? kLayoutH : 0, r.wide ? " interface centred)" : "");
     return r;
   }();
   return s;
+}
+const Screen& TheScreen() { return MutableScreen(); }
+
+// "wide" only: the layout switched to `width`'s (800, 1024 or 1280, the Options dialog's choice).
+bool SwitchLayout(int width) {
+  const char* e = Env("RESOLUTION");
+  if (!e || std::strcmp(e, "wide") || (width != 800 && width != 1024 && width != 1280) || width == kLayoutW)
+    return false;
+  kLayoutW = width;
+  kLayoutH = width == 800 ? 600 : width == 1024 ? 768 : 1024;
+  Screen& s = MutableScreen();
+  WideSize(&s);
+  s.wide = s.w > kLayoutW && s.h >= kLayoutH;
+  WarnF("h4: layout %dx%d, screen %dx%d\n", kLayoutW, kLayoutH, s.w, s.h);
+#if defined(H4_LAYOUT_CHOICE)
+  h4::SaveLayout(width);
+#endif
+  return true;
 }
 
 // Wide layout in effect: a wide size set and the game in it (a mode change
@@ -330,13 +430,13 @@ void WideAdventure(::recomp::Ctx& c) {
   ForChildren(frame, [&](uint32_t w) {
     const Rect r = RectOf(w);
     g_layout_rects[w] = r;
-    const int rl = r.l - f.l, rr = r.r - f.l;  // in the 1280 layout
+    const int rl = r.l - f.l, rr = r.r - f.l;  // in the layout
     const int rt = r.t - f.t, rb = r.b - f.t;
     // The transparent dragon borders are separate from the thin Top/Bottom
-    // strips in layers.adventure.1280. Both must reach the shifted right edge.
-    const bool horizontal_border = rr == 880 &&
-        ((rl == 0 && rt == 16 && rb == 80) ||
-         (rl == 58 && rt == 964 && rb == 1016));
+    // strips in layers.adventure.<width>. Both must reach the shifted right edge.
+    const FrameParts& fp = Frame();
+    bool strip = false;
+    for (const auto& st : fp.strips) strip |= rl == st.l && rt == st.t && rb == st.b && rr <= fp.panel + 60;
     static const bool dump = Env("DUMP_WINDOWS") != nullptr;
     if (dump)
       WarnF("h4: widen %08X vt %08X %d,%d-%d,%d vis %u\n", w, Rd32(w), rl, r.t, rr, r.b,
@@ -345,17 +445,19 @@ void WideAdventure(::recomp::Ctx& c) {
       // Its own resize (vtable +0x44) only acts on a size that differs from
       // its rectangle, and window::move calls it after changing that: call
       // it first.
-      MoveMapWindow(c, w, {r.l - dx, r.t, r.r + dx, r.b});
-    } else if (rl >= 880) {  // the map's right edge, the panel
+      MoveMapWindow(c, w, {r.l - dx, fp.map_top ? std::max(r.t, f.t + fp.map_top) : r.t, r.r + dx,
+                           fp.map_bottom ? std::min(r.b, f.t + fp.map_bottom) : r.b});
+    } else if (rl >= fp.panel) {  // the map's right edge, the panel
       MoveWindow(c, w, {r.l + dx, r.t, r.r + dx, r.b});
-    } else if (rr <= 58) {  // the left edge
+    } else if (rr <= fp.left) {  // the left edge
       MoveWindow(c, w, {r.l - dx, r.t, r.r - dx, r.b});
-    } else if (horizontal_border || (rt == 0 && rb == 16 && rl == 0) ||
-               (rt == 1016 && rb == 1024 && rl == 58)) {
+    } else if (strip) {
       g_tiled.insert(w);
       MoveWindow(c, w, {r.l - dx, r.t, r.r + dx, r.b});
-    } else {  // the ornaments by the left corners
+    } else if (fp.inner_left) {  // the ornaments by the left corners
       MoveWindow(c, w, {r.l - dx, r.t, r.r - dx, r.b});
+    } else {  // 800's resource bar, by the map's right edge
+      MoveWindow(c, w, {r.l + dx, r.t, r.r + dx, r.b});
     }
   });
   g_refresh_map = 3;
@@ -414,6 +516,7 @@ void Narrowed(::recomp::Ctx& c, void (*lifted)(::recomp::Ctx&)) {
 constexpr uint32_t kCombatWindowVtable = 0x984388;  // t_combat_window
 constexpr uint32_t kTownWindowVtable = 0x9966E4;    // t_town_window
 constexpr uint32_t kCursorWindowVtable = 0x98D174;  // the game's cursor, a window under the top one
+constexpr uint32_t kDragWindowVtable = 0x9880FC;    // an army being dragged (a town, a trade): in its place
 constexpr uint32_t kPrimarySurface = 0xAD2548;      // IDirectDrawSurface7*
 constexpr uint32_t kBackSurface = 0xAD254C;         // the offscreen the game composes in
 constexpr uint32_t kLockSlot = 0x64, kUnlockSlot = 0x80;  // its vtable
@@ -534,17 +637,27 @@ void Mirror(Image* im) {
                   im->rgb[(size_t(y) * im->w + (im->w - 1 - x)) * 3 + k]);
 }
 
+// Black side panels or the pictures: read at the first use, changed in the settings at once
+// (h4::ApplySidePanels: the sides are painted again at the next pass, SideWings).
+std::atomic<int> g_black_sides{-1};  // -1: not read yet
+std::atomic<bool> g_sides_changed{false};
 bool BlackSidePanels() {
-  static const bool enabled = [] {
-    const char* mode = Env("SIDE_PANELS");
-    if (mode && *mode) return std::strcmp(mode, "black") == 0;
-    const char* legacy = Env("BLACK_SIDE_PANELS");
-    if (legacy && std::strcmp(legacy, "1") == 0) return true;
-    const char* config = Env("SIDE_PANELS_FILE");
-    const std::string path = config ? config : ::recomp::DataDir() + "/side-panels.txt";
-    return h4::ReadBlackSidePanels(path.c_str());
-  }();
-  return enabled;
+  int v = g_black_sides.load();
+  if (v < 0) {
+    const bool black = [] {
+      const char* mode = Env("SIDE_PANELS");
+      if (mode && *mode) return std::strcmp(mode, "black") == 0;
+      const char* legacy = Env("BLACK_SIDE_PANELS");
+      if (legacy && std::strcmp(legacy, "1") == 0) return true;
+      const char* config = Env("SIDE_PANELS_FILE");
+      const std::string path = config ? config : ::recomp::DataDir() + "/side-panels.txt";
+      return h4::ReadBlackSidePanels(path.c_str());
+    }();
+    int unread = -1;
+    g_black_sides.compare_exchange_strong(unread, black ? 1 : 0);
+    v = g_black_sides.load();
+  }
+  return v == 1;
 }
 
 const Wings& TheWings(int w, int h) {
@@ -900,6 +1013,12 @@ void ChooseWings(::recomp::Ctx& c) {
 // when they appear or the screen was redone: painting them there over and
 // over made the cursor over them blink.
 void SideWings(::recomp::Ctx& c) {
+  if (g_sides_changed.exchange(false)) {  // (the settings: chosen again, painted again)
+    g_wings_for = 0;
+    g_wing_left.clear();
+    g_wing_right.clear();
+    g_wings_primary = true;
+  }
   if (!BlackSidePanels()) ChooseWings(c);
   static uint32_t last_primary = 0;
   const uint32_t top = Rd32(kTopWindow);
@@ -907,10 +1026,16 @@ void SideWings(::recomp::Ctx& c) {
   const bool was = g_wings;
   g_wings = on;
   if (was != on) WarnF("h4: side wings %s\n", on ? "on" : "off");
-  // Clicks on the wings go nowhere (the pointer moves over them freely).
-  if (was != on) {
+  // Clicks on the wings go nowhere (the pointer moves over them freely). Set again whenever the
+  // layout moves too (the Options dialog's 800 / 1024 / 1280: the old rectangle dropped the
+  // presses on the main menu's buttons, which were lit but could not be pressed).
+  {
+    static Rect bounds{};
     const Rect lay = Layout();
-    SetPointerBounds(on, lay.l, lay.t, lay.r, lay.b);
+    if (was != on || (on && (lay.l != bounds.l || lay.t != bounds.t || lay.r != bounds.r || lay.b != bounds.b))) {
+      bounds = lay;
+      SetPointerBounds(on, lay.l, lay.t, lay.r, lay.b);
+    }
   }
   static const bool dump = Env("DUMP_WINDOWS") != nullptr;
   if (was != on && dump && top) DumpTree(top, 0);
@@ -1268,29 +1393,37 @@ void NewestFirst(::recomp::Ctx& c, uint32_t dialog) {
   c.esp = esp;
 }
 
+void UpdateMenuOverlays(::recomp::Ctx& c) {
+  const uint32_t dialog = NewMapDialog();
+  const bool menu = MainMenuAlone() && !dialog;
+  if (menu && h4::SkipIntroMoviesNow()) h4::SkipIntroMovies(false);
+
+  // The menu and generator share the presentation badge. Release the menu
+  // badge before opening the scenario list, including when the multiplayer
+  // list is a child of the main menu.
+  const Rect lay = Layout();
+  const int menu_x = Wide() ? lay.l + kLayoutW - 14 : int(Rd32(kScreenW)) - 14;
+  const int menu_y = Wide() ? lay.t + 14 : 14;
+  const int menu_left = Wide() ? lay.l + 14 : 14;
+  if (!menu) h4::ShowLanguageButton(false, menu_x, menu_y, menu_left);
+
+  const Rect r = dialog ? RectOf(dialog) : Rect{0, 0, 0, 0};
+  std::string open;
+  if (h4::RandomMapPass(dialog != 0, r.l, r.t, r.r, r.b, dialog ? MapFolder(dialog) : std::string(),
+                        dialog ? SelectedMap(dialog) : std::string(), &open) &&
+      dialog) {
+    if (!open.empty() && open != MapFolder(dialog)) SetMapFolder(c, dialog, open);
+    ReadMapFolder(c, dialog);
+  }
+  if (dialog && h4::IsRandomMapsFolder(MapFolder(dialog))) NewestFirst(c, dialog);
+  if (menu) h4::ShowLanguageButton(true, menu_x, menu_y, menu_left);
+}
+
 void KeepWide(::recomp::Ctx& c) {
-  // The settings button (⚙︎) in the menu's top right corner, next to the wings; the ☁️ one (when the
-  // settings show it) and "ReHoMM4 <version>" left of it.
-  {
-    const Rect lay = Layout();
-    const bool menu = MainMenuAlone();
-    if (menu && h4::SkipIntroMoviesNow()) h4::SkipIntroMovies(false);  // the intro is over
   h4::TestWindowMode();
-    h4::ShowLanguageButton(menu, Wide() ? lay.l + kLayoutW - 14 : int(Rd32(kScreenW)) - 14,
-                           Wide() ? lay.t + 14 : 14, Wide() ? lay.l + 14 : 14);
-  }
-  {
-    const uint32_t dialog = NewMapDialog();
-    const Rect r = dialog ? RectOf(dialog) : Rect{0, 0, 0, 0};
-    std::string open;
-    if (h4::RandomMapPass(dialog != 0, r.l, r.t, r.r, r.b, dialog ? MapFolder(dialog) : std::string(),
-                          dialog ? SelectedMap(dialog) : std::string(), &open) &&
-        dialog) {
-      if (!open.empty() && open != MapFolder(dialog)) SetMapFolder(c, dialog, open);
-      ReadMapFolder(c, dialog);
-    }
-    if (dialog && h4::IsRandomMapsFolder(MapFolder(dialog))) NewestFirst(c, dialog);
-  }
+  h4::TakeRandomMapRedraw();
+  UpdateMenuOverlays(c);
+
   // A constructor presenting (a loading screen) while the top window is
   // narrowed for it: leave it so until it returns.
   if (g_narrowed) return;
@@ -1305,6 +1438,15 @@ void KeepWide(::recomp::Ctx& c) {
 }
 
 }  // namespace
+
+// A tap handled by the generator never reaches the game's drawing code. Update
+// the overlay from the message loop and present the existing frame immediately.
+void RefreshRandomMapOverlay(::recomp::Ctx& c) {
+  if (!h4::TakeRandomMapRedraw()) return;
+  UpdateMenuOverlays(c);
+  KeepScreenKeyboard();
+  ::recomp::hle::PresentAgain();
+}
 
 void PaintDirty(::recomp::Ctx& c);
 
@@ -1330,19 +1472,23 @@ bool GpuCursorOn() {
   return on;
 }
 
-// The cursor window: the newest, should there be several.
-uint32_t CursorWindow(uint32_t top) {
-  uint32_t cw = 0;
+// The cursor window: the newest, should there be several. While there is none, an army being
+// dragged: the game takes the cursor away and moves the army's picture, a window of its own, as
+// slowly as it moved the cursor (40-45 ms a step in a town), so it is the pointer's picture then.
+uint32_t CursorWindow(uint32_t top, bool* drag = nullptr) {
+  uint32_t cw = 0, dw = 0;
   ForChildren(top, [&](uint32_t w) {
     if (Rd32(w) == kCursorWindowVtable) cw = w;
+    if (Rd32(w) == kDragWindowVtable) dw = w;
   });
-  return cw;
+  if (drag) *drag = !cw && dw;
+  return cw ? cw : dw;
 }
 
-// Every cursor window invisible to the game.
+// Every cursor window (and dragged army) invisible to the game.
 void HideCursors(uint32_t top) {
   ForChildren(top, [](uint32_t w) {
-    if (Rd32(w) == kCursorWindowVtable) GPtr(w + kVisible)[0] = 0;
+    if (Rd32(w) == kCursorWindowVtable || Rd32(w) == kDragWindowVtable) GPtr(w + kVisible)[0] = 0;
   });
 }
 
@@ -1402,15 +1548,21 @@ void PaintAgain(::recomp::Ctx& c) {
 // picture of the newest taken again when its sprite or size changed.
 void GpuCursorBeforePaint(::recomp::Ctx& c) {
   const uint32_t top = Rd32(kTopWindow);
-  const uint32_t cw = top ? CursorWindow(top) : 0;
+  bool drag = false;
+  const uint32_t cw = top ? CursorWindow(top, &drag) : 0;
   if (!cw) return;
+  // A drag's picture is taken again at each drag (the same window shows each army dragged).
+  static bool was_drag = false;
+  static uint32_t drags = 0;
+  if (drag && !was_drag) drags++;
+  was_drag = drag;
   uint32_t aw = 0;
   ForChildren(cw, [&](uint32_t w) {
     if (!aw) aw = w;
   });
   const Rect r = RectOf(cw);
   const int w = r.r - r.l, h = r.b - r.t;
-  const uint32_t sprite = aw ? Rd32(aw + 0xD8) : 0;
+  const uint32_t sprite = drag ? 0x80000000u | drags : aw ? Rd32(aw + 0xD8) : 0;
   static uint32_t last_sprite = 0;
   static int last_w = -1, last_h = -1;
   static std::map<uint64_t, std::vector<uint32_t>> taken;  // by sprite and size
@@ -1419,6 +1571,8 @@ void GpuCursorBeforePaint(::recomp::Ctx& c) {
     last_w = w;
     last_h = h;
     const uint64_t key = uint64_t(sprite) << 32 | uint32_t(w) << 16 | uint32_t(h);
+    if (drag)  // (earlier drags' pictures: not shown again)
+      for (auto k = taken.begin(); k != taken.end();) k = k->first != key && k->first >> 63 ? taken.erase(k) : std::next(k);
     auto it = taken.find(key);
     if (it == taken.end()) {
       // Without the cursor, then with it, over its area; then without again.
@@ -1455,6 +1609,57 @@ void GpuCursorPlace() {
   const uint32_t top = Rd32(kTopWindow);
   const uint32_t cw = top ? CursorWindow(top) : 0;
   const Rect r = cw ? RectOf(cw) : Rect{};
+  // H4_DUMP_DRAG=1 (finding the dragged army's window): the windows when the pointer goes, then
+  // each window right under the top one that moves while it is gone, with the time between.
+  if (static const bool dump_drag = Env("DUMP_DRAG") != nullptr; dump_drag && top) {
+    bool drag_now = false;
+    CursorWindow(top, &drag_now);
+    const bool cw = !drag_now;  // (the game's own cursor window there)
+    static bool dragging = false;
+    static std::map<uint32_t, Rect> where;
+    static int moves = 0;
+    static auto last = std::chrono::steady_clock::now();
+    if (!cw && !dragging) {
+      dragging = true;
+      moves = 0;
+      WarnF("h4: drag: the pointer window went; the windows:\n");
+      where.clear();
+      std::function<void(uint32_t, int)> walk = [&](uint32_t w, int depth) {
+        WarnF("h4: drag: %*s%08X vt %08X rect %d,%d-%d,%d vis %u\n", depth * 2, "", w, Rd32(w), RectOf(w).l,
+              RectOf(w).t, RectOf(w).r, RectOf(w).b, GPtr(w + kVisible)[0]);
+        where[w] = RectOf(w);
+        if (depth < 3) ForChildren(w, [&](uint32_t ch) { walk(ch, depth + 1); });
+      };
+      walk(top, 0);
+      last = std::chrono::steady_clock::now();
+    } else if (cw && dragging) {
+      dragging = false;
+      WarnF("h4: drag: the pointer window is back (%d moves)\n", moves);
+    }
+    if (dragging && moves < 40) {
+      auto check = [&](uint32_t w) {
+        const Rect now = RectOf(w);
+        auto it = where.find(w);
+        if (it != where.end() && (it->second.l != now.l || it->second.t != now.t)) {
+          const auto t = std::chrono::steady_clock::now();
+          WarnF("h4: drag: %08X vt %08X moved to %d,%d (%dx%d), %.1f ms since the last\n", w, Rd32(w), now.l,
+                now.t, now.r - now.l, now.b - now.t,
+                std::chrono::duration<double, std::milli>(t - last).count());
+          last = t;
+          moves++;
+        } else if (it == where.end()) {
+          WarnF("h4: drag: new %08X vt %08X at %d,%d (%dx%d)\n", w, Rd32(w), now.l, now.t, now.r - now.l,
+                now.b - now.t);
+        }
+        where[w] = now;
+      };
+      std::function<void(uint32_t, int)> walk = [&](uint32_t w, int depth) {
+        check(w);
+        if (depth < 3) ForChildren(w, [&](uint32_t ch) { walk(ch, depth + 1); });
+      };
+      ForChildren(top, [&](uint32_t ch) { walk(ch, 1); });
+    }
+  }
   static int last_x = -1, last_y = -1;
   static bool last_shown = false;
   if (!!cw == last_shown && (!cw || (r.l == last_x && r.t == last_y))) return;
@@ -1515,7 +1720,7 @@ void PaintDirty(::recomp::Ctx& c) {
       const Rect frame = RectOf(g_widened);
       if (frame.r - frame.l <= kLayoutW) return;
       const int left = std::max(0, frame.l + 336 - origin.l);
-      const int right = std::min(surface->width, frame.r - 400 - origin.l);
+      const int right = std::min(surface->width, frame.r - (kLayoutW - Frame().panel) - origin.l);
       if (left >= right) return;
       std::vector<Rect> overlays;
       auto collect = [&](uint32_t w) {
@@ -1554,15 +1759,15 @@ void PaintDirty(::recomp::Ctx& c) {
           }
         }
       };
-      band(frame.t - origin.t, 1, 17);
-      band(frame.b - origin.t - 1, -1, 15);
+      band(frame.t - origin.t, 1, Frame().top_rows);
+      band(frame.b - origin.t - 1, -1, Frame().bottom_rows);
       // The top strip goes on under the right dragon column (to 934 of the 1280 layout, the
       // column from 880), where the column's top is see-through; its art is cut at the join
       // above, so nothing painted there and the map's old pixels showed. The strip's own end
       // there (the dragon's head is on it), with the column laid over it by its alpha.
       const h4::random_map::Image* strip = h4::AdventureTopStrip();
       if (const h4::random_map::Image* dragon = h4::AdventureRightBorder();
-          dragon && strip && strip->w == 934 && strip->h >= 16) {
+          kLayoutW == 1280 && dragon && strip && strip->w == 934 && strip->h >= 16) {
         const int x0 = right, x1 = std::min(surface->width, frame.r - 346 - origin.l);
         auto unpack = [](uint32_t v, int* r, int* g, int* b) { *r = (v >> 11) & 31, *g = (v >> 5) & 63, *b = v & 31; };
         for (int i = 0; i < 16 && i < dragon->h; ++i) {
@@ -1668,9 +1873,36 @@ void f_0058D970(::recomp::Ctx& c) {
   f_0058D970_lifted(c);
 }
 
+// H4_FPS_REPORT=s: every s seconds, the game's frame rate (its presents) and the spread of the
+// intervals between them, in the log ("fps: ..."). The runtime's own report (PresentFrame) is
+// not reached: the game's present is this one.
+static void ReportFrameRate() {
+  static const double every = [] {
+    const char* e = std::getenv("H4_FPS_REPORT");
+    return e ? std::atof(e) : 0.0;
+  }();
+  if (!(every > 0)) return;
+  using Clock = std::chrono::steady_clock;
+  static Clock::time_point first, last;
+  static std::vector<double> gaps;
+  const Clock::time_point now = Clock::now();
+  if (first == Clock::time_point()) first = now;
+  else gaps.push_back(std::chrono::duration<double, std::milli>(now - last).count());
+  last = now;
+  const double span = std::chrono::duration<double>(now - first).count();
+  if (span < every || gaps.empty()) return;
+  std::sort(gaps.begin(), gaps.end());
+  auto at = [&](double q) { return gaps[size_t(q * double(gaps.size() - 1) + 0.5)]; };
+  std::fprintf(stderr, "fps: %.1f (frame ms: median %.1f p90 %.1f p99 %.1f max %.1f)\n",
+               double(gaps.size()) / span, at(0.5), at(0.9), at(0.99), gaps.back());
+  gaps.clear();
+  first = now;
+}
+
 // The game's present (dirty region to the screen).
 void f_008D0C70(::recomp::Ctx& c) {
   g_presents++;
+  ReportFrameRate();
   KeepWide(c);
   KeepScreenKeyboard();
 #if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IOS)
@@ -1684,7 +1916,40 @@ void f_008D0C70(::recomp::Ctx& c) {
   if (GpuCursorOn()) GpuCursorPlace();  // its own loops (a drag) present here
 }
 
+#if defined(H4_SWITCH_APP)
+}  // namespace recomp::gen
+namespace h4 {
+bool SwitchHandheld();  // main.cpp
+}
+namespace recomp::gen {
+namespace {
+// The Switch put in its dock or taken out (checked about once a second): noted in the log only; the
+// layout is the saved one in both modes.
+void FollowDock(::recomp::Ctx& c) {
+  static int last = -1;
+  static uint64_t next = 0;
+  const uint64_t now = SDL_GetTicks();
+  if (now < next || g_narrowed) return;
+  next = now + 1000;
+  const int handheld = h4::SwitchHandheld() ? 1 : 0;
+  if (handheld != last) WarnF("h4: the Switch mode is %s (was %s; narrowed %d, wide %d)\n", handheld ? "handheld" : "docked",
+                              last < 0 ? "unknown" : last ? "handheld" : "docked", g_narrowed ? 1 : 0, TheScreen().wide ? 1 : 0);
+  if (last < 0 || handheld == last) {
+    last = handheld;
+    return;
+  }
+  last = handheld;
+  // The layout stays the saved one (the Options dialog's choice) in both modes: only the mode is
+  // noted. (Laying out again for a mode's own layout left the adventure map cut off.)
+  WarnF("h4: the Switch %s: layout stays %d\n", handheld ? "in the hands" : "in its dock", kLayoutW);
+}
+}  // namespace
+#endif
+
 void f_008D1360(::recomp::Ctx& c) {
+#if defined(H4_SWITCH_APP)
+  FollowDock(c);
+#endif
   KeepWide(c);
   KeepScreenKeyboard();
   if (GpuCursorOn()) GpuCursorPlace();
@@ -1745,6 +2010,7 @@ void f_008AC0C0(::recomp::Ctx& c) {
 // main_menu::layout(int width): picks its art by the width it is given (a
 // rectangle's, the screen's when the top window spans it).
 void f_0076D9B0(::recomp::Ctx& c) {
+  TheScreen();  // (the layout read)
   if (int32_t(Rd32(c.esp + 4)) > kLayoutW) Wr32(c.esp + 4, uint32_t(kLayoutW));
   Narrowed(c, f_0076D9B0_lifted);
 }
@@ -1769,6 +2035,10 @@ void f_007CA0D0(::recomp::Ctx& c) {
   g_options_dialog = 0;
   const uint32_t eax = c.eax, ecx = c.ecx;
   std::vector<uint32_t> off = g_resolution_buttons;
+#if defined(H4_LAYOUT_CHOICE)
+  // The apps: the three switch the layout (set_mode below).
+  if (TheScreen().layouts && off.size() == 3) off.clear();
+#endif
 #if !defined(H4_DESKTOP_APP)
   if (g_fullscreen_box) off.push_back(g_fullscreen_box);  // ticked (read_setting), not to be changed
 #endif
@@ -1811,7 +2081,11 @@ void f_0071E6D0(::recomp::Ctx& c) {
 // elsewhere.
 bool AppFullscreen() {
 #if defined(H4_WEB_APP)
-  return MAIN_THREAD_EM_ASM_INT({ return document.fullscreenElement ? 1 : 0; }) != 0;
+  // (Safari before 16.4 says it prefixed; an app from the Home Screen is full screen without it)
+  return MAIN_THREAD_EM_ASM_INT({
+    return document.fullscreenElement || document.webkitFullscreenElement ||
+           (window.matchMedia && matchMedia('(display-mode: fullscreen)').matches) ? 1 : 0;
+  }) != 0;
 #elif defined(H4_DESKTOP_APP)
   return h4::Fullscreen();
 #else
@@ -1851,8 +2125,19 @@ void f_0063B840(::recomp::Ctx& c) {
     c.eax = (c.eax & ~0xFFu) | 1;
     return;
   }
-  if (!s.wide || !(c.eax & 0xFF) || GStr(name) != "resolution") return;
-  Wr32(out, 1024);
+  if (!(s.wide || s.layouts) || !(c.eax & 0xFF) || GStr(name) != "resolution") return;
+  // (the Options dialog, while it is made, its choice marked: the layout in use; a screen of the
+  // layout's own size, 4:3, lays out in the layout too, whatever was saved)
+  Wr32(out, g_options_dialog || !s.wide ? uint32_t(kLayoutW) : 1024);
+}
+
+// The battlefield's size class (0x584260(const SIZE* screen), cdecl): 0 for exactly 800x600, 1 for
+// exactly 1024x768, else 2 (the 1180x1024 field, table 0xAA1348). A wide screen (1194x834, the
+// display's shape) is neither, so the 1024 and 800 layouts got the 1280 field: larger than their
+// window, the armies partly out of view. The layout's own class instead.
+void f_00584260(::recomp::Ctx& c) {
+  f_00584260_lifted(c);
+  if (TheScreen().w) c.eax = uint32_t(kLayoutW == 800 ? 0 : kLayoutW == 1024 ? 1 : 2);
 }
 
 void f_008D3750(::recomp::Ctx& c) {
@@ -1862,8 +2147,14 @@ void f_008D3750(::recomp::Ctx& c) {
   // The Options dialog's "full screen" box (its OK and the toggle pass repaint 1; the start's call,
   // repaint 0, has the game's own guess, which is not the player's): the app's window and setting
   // (the page's full screen in the browser) follow it, as ⚙ does.
+  // Not the window procedure's on WM_ACTIVATE (0x8D169F: being activated while full screen, the
+  // game sets a window and full screen again, DirectDraw's way back to its surfaces): the first of
+  // those took the app to a window and saved that, so the next start was in a window.
+  const uint32_t ret = Rd32(c.esp);
+  const bool activation = ret == 0x8D16CE || ret == 0x8D1705 || ret == 0x8D170F;
   bool full_now = AppFullscreen();
-  if (const bool full = (Rd32(args + 12) & 0xFF) != 0; (Rd32(args + 8) & 0xFF) && full != full_now) {
+  if (const bool full = (Rd32(args + 12) & 0xFF) != 0;
+      !activation && (Rd32(args + 8) & 0xFF) && full != full_now) {
     SetAppFullscreen(full);
     full_now = full;
   }
@@ -1871,13 +2162,36 @@ void f_008D3750(::recomp::Ctx& c) {
 #else
   if (s.w) Wr32(args + 12, 1);
 #endif
+  // The Options dialog's 800x600 / 1024x768 / 1280x1024 (phones, tablets, the Switch; wide): the
+  // layout switched, the adventure frame put back in the old one first (the game lays it out anew
+  // for the new one).
+  if (const int w = int(Rd32(args)); (Rd32(args + 8) & 0xFF) && s.layouts && w != kLayoutW &&
+      (w == 800 || w == 1024 || w == 1280)) {
+    if (g_widened) Unwiden(c, g_widened);
+    SwitchLayout(int(Rd32(args)));
+  }
   // Windowed too (the game's full_screen setting off): the host shows the
   // window like a full screen, fitted to the display.
   if (s.w) {
     Wr32(args, uint32_t(s.w));
     Wr32(args + 4, uint32_t(s.h));
   }
+  const int layout_before = kLayoutW;
   f_008D3750_lifted(c);
+  // A layout change with the adventure map open (the Switch taken out of or put in its dock): the
+  // game does not lay its frame out again for the new layout (it stayed 1024 wide in the 800 one,
+  // never widened, the map cut off): adventure_frame::layout(width), as the window's resize does.
+  if (kLayoutW != layout_before && s.w) {
+    if (const uint32_t top = Rd32(kTopWindow))
+      if (const uint32_t frame = AdventureFrame(top)) {
+        const uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx;
+        c.ecx = frame;
+        CallGuest(c, 0x4ACBB0, {uint32_t(kLayoutW)});
+        c.eax = eax;
+        c.ecx = ecx;
+        c.edx = edx;
+      }
+  }
   // Applying the options sets the mode again: the new surfaces are blank,
   // and the game repaints only what changes next (the main menu stayed
   // black but under the cursor).
@@ -1926,3 +2240,11 @@ void f_008D22D0(::recomp::Ctx& c) {
 }
 
 }  // namespace recomp::gen
+
+// side_panels.h: the settings' choice, at once.
+namespace h4 {
+void ApplySidePanels(bool black) {
+  recomp::gen::g_black_sides.store(black ? 1 : 0);
+  recomp::gen::g_sides_changed.store(true);
+}
+}  // namespace h4

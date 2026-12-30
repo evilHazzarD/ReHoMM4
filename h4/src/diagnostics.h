@@ -152,40 +152,6 @@ inline std::string Report(const std::string& root, const char* version, const ch
   out += "\nOnly recognized diagnostic markers; raw contents excluded.";
   return out;
 }
-// Legacy in-game panels have only A-Z, 0-9, hyphen and space glyphs. Export the
-// very same text the player can see, not a more detailed hidden report.
-inline std::string LegacyPreview(std::string report) {
-  for (char& ch : report) {
-    if (ch >= 'a' && ch <= 'z') ch -= 'a' - 'A';
-    if (ch == '.') ch = '-';
-    if (!(ch >= 'A' && ch <= 'Z') && !(ch >= '0' && ch <= '9') &&
-        ch != ' ' && ch != '-' && ch != '\n') ch = ' ';
-  }
-  std::string wrapped;
-  size_t col = 0;
-  for (size_t i = 0; i < report.size(); ++i) {
-    char ch = report[i];
-    if (ch == '\n') {
-      wrapped += ch;
-      col = 0;
-      continue;
-    }
-    if (ch == ' ' && (col == 0 || (!wrapped.empty() && wrapped.back() == ' '))) continue;
-    if (ch == ' ' && col >= 30) {
-      wrapped += '\n';
-      col = 0;
-      continue;
-    }
-    if (col >= 42) {
-      wrapped += '\n';
-      col = 0;
-    }
-    wrapped += ch;
-    ++col;
-  }
-  return wrapped;
-}
-
 // Called only after explicit Export. Create a new directory atomically so an
 // existing report (or another file named report.txt) is never overwritten.
 inline std::string Export(const std::string& root, const std::string& report) {

@@ -51,6 +51,7 @@ replace 0071E6D0 window_ctor
 replace 0063B840 read_setting
 replace 005A29A0 button_group_add
 replace 006ECB80 dialog_add_button
+replace 00584260 combat_field_size
 
 # Dev instrumentation (src/debug_hooks.cpp; uncomment together with
 # H4_DEBUG_HOOKS=ON):

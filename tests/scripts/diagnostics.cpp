@@ -32,11 +32,7 @@ int main(int argc, char** argv) {
   fs::rename(root / "logs", root / "logs-old");
   fs::create_directory_symlink(root / "logs-old", root / "logs");
   assert(h4::diagnostics::Report(root.string(), "0.5.8", "test").find("Current log: not available") != std::string::npos);
-  const auto preview = h4::diagnostics::LegacyPreview(report);
-  assert(preview.find("REHOMM4") != std::string::npos);
-  for (char ch : preview)
-    assert(ch == ' ' || ch == '-' || ch == '\n' ||
-           (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9'));
+  const auto& preview = report;
   const auto first = h4::diagnostics::Export(root.string(), preview);
   const auto second = h4::diagnostics::Export(root.string(), "SECOND REPORT");
   assert(first == "diagnostics-1" && second == "diagnostics-2");
