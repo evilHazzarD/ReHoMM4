@@ -101,6 +101,9 @@ std::string g_game_lang;              // the game's ("en", "uk"...)
 h4::app_ui::Picture g_gear;   // ⚙, with ☁️ and ☕ left of it (g_icons)
 std::vector<std::string> g_icons;  // what g_gear shows, left to right: "sync", "kofi", "settings"
 constexpr int kGearSide = 40, kGearGap = 8;
+bool g_continue_available = false, g_continue_drawn = false, g_continue_request = false;
+int g_continue_width = 0;
+bool g_continue_down = false, g_continue_confirmed_click = false;
 int g_icons_x = 0;                 // the row's x in g_gear (a tooltip longer than it widens it)
 std::string g_tip;                 // the tooltip shown under ("" none): the icon's name
 float g_point_x = -1, g_point_y = -1;  // the pointer (window x, y), for the tooltips
@@ -153,6 +156,7 @@ bool OnEvent(void*, SDL_Event* e) {
   std::lock_guard<std::mutex> l(g_mu);
   if (h4::IsCanceledTouchRelease(*e)) {
     // Drop a pending activation, but release an already held slider.
+    g_continue_down = g_continue_confirmed_click = false;
     g_pressed = g_clicked = false;
     g_released = true;
     g_drag_x = -1;
@@ -178,12 +182,18 @@ bool OnEvent(void*, SDL_Event* e) {
   const bool right = e->button.button == SDL_BUTTON_RIGHT;
   if (e->button.button != SDL_BUTTON_LEFT && !(right && g_open)) return true;
   if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+    float px=0, py=0;
+    g_continue_down = !right && !g_open && g_shown_pic==&g_gear && g_continue_drawn && in &&
+      ToPicture(x,y,g_gear.w,g_gear.h,&px,&py) && py>=0 && py<kGearSide &&
+      px>=g_icons_x-g_continue_width-kGearGap && px<g_icons_x-kGearGap;
     if (g_open && !right) {
       g_pressed = true;
       g_press_x = x, g_press_y = y;
     }
     return true;
   }
+  g_continue_confirmed_click = g_continue_down && !right;
+  g_continue_down = false;
   g_released = true;
   g_point_ms = 0;  // (no tooltip after a click, until the pointer moves)
   if (in || g_open) {  // (a click elsewhere closes the panel)
@@ -1211,6 +1221,19 @@ void SetLanguageChoice(const std::string& lang, const std::string& saved_path) {
   g_game_lang = lang.empty() ? "en" : lang.substr(0, lang.find('-'));
 }
 
+void SetContinueAvailable(bool available) {
+  std::lock_guard<std::mutex> l(g_mu);
+  g_continue_available = available;
+  if (!available) g_continue_request = false;
+}
+
+bool TakeContinueRequest() {
+  std::lock_guard<std::mutex> l(g_mu);
+  const bool request = g_continue_request && g_continue_available && !g_open;
+  g_continue_request = false;
+  return request;
+}
+
 void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
   // The window's size, before g_mu: SDL's video calls go to the main thread in the browser, which
   // may be waiting in OnInput for g_mu.
@@ -1264,7 +1287,12 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
         tip = g_icons[size_t(i)];
       }
     }
-    if (icons != g_icons || g_gear.argb.empty() || tip != g_tip) {
+    if (icons != g_icons || g_gear.argb.empty() || tip != g_tip || g_continue_available != g_continue_drawn) {
+      if (g_continue_drawn != g_continue_available) {
+        g_continue_down = g_continue_confirmed_click = false;
+        g_clicked = false;  // the previous button geometry is no longer current
+      }
+      g_continue_drawn = g_continue_available;
       g_icons = icons;
       g_tip = tip;
       std::vector<std::string> glyphs;
@@ -1274,7 +1302,8 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
                                : tip == "sync"   ? h4::TrIn(lang, "Save sync")
                                : tip == "kofi"   ? h4::TrIn(lang, "Support the author on Ko-fi")
                                                  : std::string(h4::TrIn(lang, "Settings")) + " ReHoMM4";
-      g_gear = app_ui::IconRow(glyphs, kGearSide, kGearGap, text, under, lang, &g_icons_x);
+      g_gear = app_ui::IconRow(glyphs, kGearSide, kGearGap, text, under, lang, &g_icons_x,
+                              g_continue_drawn ? h4::TrIn(lang, "Continue Game") : "", &g_continue_width);
       if (g_shown_pic == &g_gear) g_shown_pic = nullptr;  // (given to the frame again)
     }
   }
@@ -1290,7 +1319,7 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
 #if defined(H4_DRAWN_IOS)
   if (shown && !g_open && h4::AskSaveSyncFolder()) ShowSyncPanel(false);  // the first menu: where to sync
 #endif
-  if (!shown) g_open = false;
+  if (!shown) { g_open = false; g_continue_request = g_continue_down = g_continue_confirmed_click = false; }
   if (static bool tested = false; shown && !tested) {  // H4_TEST_SETTINGS=<panel>: open at the first main menu
     tested = true;
     if (const char* t = std::getenv("H4_TEST_SETTINGS")) {
@@ -1347,7 +1376,9 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
                            ? size_t(rx / (kGearSide + kGearGap))
                            : g_icons.size();
       const std::string icon = i < g_icons.size() ? g_icons[i] : "";
-      if (icon == "kofi") h4::native::OpenUrl("https://ko-fi.com/hazzard");  // in the browser
+      if (shown && g_continue_drawn && g_continue_confirmed_click && !g_click_right && in && py >= 0 && py < kGearSide &&
+          rx >= -g_continue_width-kGearGap && rx < -kGearGap) g_continue_request = true;
+      else if (icon == "kofi") h4::native::OpenUrl("https://ko-fi.com/hazzard");  // in the browser
 #if defined(H4_NATIVE_SYNC)
       else if (icon == "sync") ShowSyncPanel(false);
 #endif
@@ -1355,6 +1386,7 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
     } else if (!g_panel.Click(in ? int(px) : -1, in ? int(py) : -1, g_click_right)) {
       g_open = false;  // beside the panel: shut
     }
+    g_continue_confirmed_click = false;
   }
 #if defined(H4_UPDATES)
 #if defined(__ANDROID__)

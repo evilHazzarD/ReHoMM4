@@ -406,17 +406,21 @@ bool Panel::Back() {
 }
 
 Picture IconRow(const std::vector<std::string>& glyphs, int side, int gap, const std::string& tip, int under,
-                const std::string& lang, int* row_x) {
+                const std::string& lang, int* row_x, const std::string& leading, int* leading_width) {
   Picture p;
   const int n = int(glyphs.size());
-  const int row_w = n > 0 ? n * side + (n - 1) * gap : 0;
+  const Writer label(18, lang);
+  const int lead = leading.empty() ? 0 : label.Width(leading) + 24;
+  const int prefix = lead ? lead + gap : 0;
+  if (leading_width) *leading_width = lead;
+  const int row_w = prefix + (n > 0 ? n * side + (n - 1) * gap : 0);
   // The tooltip: its box, its right edge under icon `under`'s.
   const Writer tw(16, lang);
   const bool has_tip = !tip.empty() && under >= 0 && under < n;
   const int pad = 6, box_w = has_tip ? tw.Width(tip) + 2 * pad : 0, box_h = has_tip ? tw.Height() + 2 * pad : 0;
-  const int tip_r = has_tip ? under * (side + gap) + side : 0;
+  const int tip_r = has_tip ? prefix + under * (side + gap) + side : 0;
   const int ox = has_tip ? std::max(0, box_w - tip_r) : 0;  // the row's x in the picture
-  if (row_x) *row_x = ox;
+  if (row_x) *row_x = ox + prefix;
   p.w = ox + row_w;
   p.h = side + (has_tip ? 4 + box_h : 0);
   p.argb.assign(size_t(p.w) * size_t(p.h), 0);
@@ -431,21 +435,23 @@ Picture IconRow(const std::vector<std::string>& glyphs, int side, int gap, const
   }
   const GameDialogArt* a = Art();
   const Writer writer(28, "en");
-  for (int i = 0; i < n; ++i) {
+  for (int i = lead ? -1 : 0; i < n; ++i) {
+    const int width = i < 0 ? lead : side;
     std::vector<uint32_t> one;
-    random_map::DrawParchment(one, side, side, a ? a->parchment : nullptr);
+    random_map::DrawParchment(one, width, side, a ? a->parchment : nullptr);
     for (int r = 0; r < 3; ++r) {  // the game's gold-brown edge between dark lines
       const uint32_t c = r == 1 ? art::kEdge : 0xFF3A2208;
-      for (int k = r; k < side - r; ++k) {
-        one[size_t(r) * size_t(side) + size_t(k)] = one[size_t(side - 1 - r) * size_t(side) + size_t(k)] = c;
-        one[size_t(k) * size_t(side) + size_t(r)] = one[size_t(k) * size_t(side) + size_t(side - 1 - r)] = c;
-      }
+      for (int k = r; k < width - r; ++k)
+        one[size_t(r) * width + k] = one[size_t(side - 1 - r) * width + k] = c;
+      for (int k = r; k < side - r; ++k)
+        one[size_t(k) * width + r] = one[size_t(k) * width + width - 1 - r] = c;
     }
-    const std::string& g = glyphs[size_t(i)];
-    writer.Draw(one, side, side, (side - writer.Width(g)) / 2, (side - writer.Height()) / 2, g, art::kInk);
-    const int x0 = ox + i * (side + gap);
+    const std::string& g = i < 0 ? leading : glyphs[size_t(i)];
+    const Writer& w = i < 0 ? label : writer;
+    w.Draw(one, width, side, (width - w.Width(g)) / 2, (side - w.Height()) / 2, g, art::kInk);
+    const int x0 = i < 0 ? ox : ox + prefix + i * (side + gap);
     for (int y = 0; y < side; ++y)
-      for (int x = 0; x < side; ++x) p.argb[size_t(y) * size_t(p.w) + size_t(x0 + x)] = one[size_t(y) * size_t(side) + size_t(x)];
+      for (int x = 0; x < width; ++x) p.argb[size_t(y) * size_t(p.w) + size_t(x0 + x)] = one[size_t(y) * width + size_t(x)];
   }
   return p;
 }

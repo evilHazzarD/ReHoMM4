@@ -145,6 +145,7 @@ class Panel {
 // `tip` (not empty): a tooltip under the icon `under`, its right edge at that icon's (the picture
 // then wider to the left when it is longer than the row: the row at `*row_x`).
 Picture IconRow(const std::vector<std::string>& glyphs, int side = 40, int gap = 8, const std::string& tip = "",
-                int under = -1, const std::string& lang = "", int* row_x = nullptr);
+                int under = -1, const std::string& lang = "", int* row_x = nullptr,
+                const std::string& leading = "", int* leading_width = nullptr);
 
 }  // namespace h4::app_ui

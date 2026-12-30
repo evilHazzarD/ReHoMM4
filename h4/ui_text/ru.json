@@ -1,6 +1,7 @@
 {
   "name": "Русский",
   "words": {
+    "Continue Game": "Продолжить игру",
     "Downloading": "Загрузка",
     "Cancel": "Отмена",
     "Download failed": "Не удалось загрузить",
