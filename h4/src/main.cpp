@@ -1,7 +1,7 @@
 // Contains code from HoMM4Deadware (https://github.com/LeoDeadware/HoMM4Deadware): Copyright (c) 2026 LeoDeadware, MIT License.
 // h4: Heroes of Might and Magic IV, natively.
 //
-//   h4 [--game-dir DIR] [-- GAME ARGS...]
+//   h4 [--safe-mode] [--game-dir DIR] [-- GAME ARGS...]
 //
 // DIR is the game install (the folder with heroes4.exe, Data/, maps/).
 // Defaults to $H4_GAME_DIR. Set H4_TRACE=1 to log every HLE call.
@@ -73,6 +73,7 @@ static int mkdir(const char* path, int) { return _mkdir(path); }
 #include "save_backup.h"
 #endif
 #endif
+#include "safe_mode.h"
 #include "runtime/gfx/device.h"
 #include "runtime/log.h"
 #include "runtime/hle/kernel32_state.h"
@@ -381,7 +382,7 @@ void MobileDirs(std::string* user_files, std::string* data) {
 // screen defaults, the game folder. Returns the game dir or "".
 std::string g_install_auto;  // --install-auto=files|gog|folder:<path> (testing)
 
-std::string MobileSetup() {
+std::string MobileSetup(bool safe_mode_requested) {
   std::string files, data;
   MobileDirs(&files, &data);
 #if !defined(H4_WEB_APP)
@@ -396,7 +397,19 @@ std::string MobileSetup() {
   MakeDirs(files);
   setenv("XDG_DATA_HOME", (data + "/data").c_str(), 0);
   const std::string log = data + "/logs/h4.log";
-  rename(log.c_str(), (log + ".1").c_str());  // the previous run's log survives one start
+#if defined(_WIN32)
+  const bool rotated = MoveFileExW(std::filesystem::u8path(log).c_str(),
+                                  std::filesystem::u8path(log + ".1").c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+  const bool rotated = rename(log.c_str(), (log + ".1").c_str()) == 0;
+#endif
+  // Never recover from a stale .1 log if rotating this run's predecessor failed.
+#if (defined(H4_DESKTOP_APP) && !defined(H4_WEB_APP)) || defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IOS)
+  const bool prior_gpu_failure = h4::safe_mode::PreviousGpuStartupFailure(log + ".1", rotated);
+#else
+  (void)rotated;
+  const bool prior_gpu_failure = false;
+#endif
   int fd = open(log.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
   if (fd >= 0) {
     dup2(fd, 1);
@@ -437,8 +450,16 @@ std::string MobileSetup() {
   }
   h4::LoadSkipIntro(data + "/skip_intro");
   h4::LoadUiLanguageChoice(data);  // the interface's language, if not the game's (ui_text.h)
-#if defined(__ANDROID__) || defined(__APPLE__)
-  h4::LoadRenderer(data);  // before the graphics device is made
+#if (defined(H4_DESKTOP_APP) && !defined(H4_WEB_APP)) || defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IOS)
+#if defined(__APPLE__) && TARGET_OS_IOS
+  safe_mode_requested = safe_mode_requested || h4::safe_mode::MarkerRequested(files + "/safe-mode");
+#else
+  safe_mode_requested = safe_mode_requested || h4::safe_mode::MarkerRequested(data + "/safe-mode");
+#endif
+  h4::LoadRenderer(data, safe_mode_requested, prior_gpu_failure);  // before the graphics device is made
+#else
+  (void)prior_gpu_failure;  // browser and Switch already use the soft renderer
+  if (safe_mode_requested) setenv("H4_GFX", "soft", 0);
 #endif
 #if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IOS)
   h4::LoadTouchZoom(data);
@@ -650,6 +671,7 @@ int main(int argc, char** argv) {
   romfsInit();  // the wings, the language button's pictures, the translation (in the .nro)
   mkdir("sdmc:/switch/ReHoMM4", 0777);
 #endif
+  const bool safe_mode_requested = h4::safe_mode::ConsumeLaunchFlag(argc, argv);
   std::string game_dir, game_args;
   if (const char* e = std::getenv("H4_GAME_DIR")) game_dir = e;
 #if defined(__ANDROID__)
@@ -677,11 +699,14 @@ int main(int argc, char** argv) {
       argc--, i--;
     }
   if (const char* sub = std::getenv("H4_INSTALL_AUTO")) g_install_auto = sub;
-  if (game_dir.empty()) game_dir = MobileSetup();
+  if (game_dir.empty()) game_dir = MobileSetup(safe_mode_requested);
+  else if (safe_mode_requested) setenv("H4_GFX", "soft", 0);
   if (game_dir.empty()) return 2;
   // The game is landscape only (Info.plist / the Android manifest allow portrait for the
   // installer screen).
   SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+#else
+  if (safe_mode_requested) setenv("H4_GFX", "soft", 0);
 #endif
   for (int i = 1; i < argc; i++) {
     if (!std::strcmp(argv[i], "--game-dir") && i + 1 < argc) {
@@ -692,7 +717,7 @@ int main(int argc, char** argv) {
         game_args += argv[i];
       }
     } else {
-      std::fprintf(stderr, "usage: %s [--game-dir DIR] [-- GAME ARGS...]\n", argv[0]);
+      std::fprintf(stderr, "usage: %s [--safe-mode] [--game-dir DIR] [-- GAME ARGS...]\n", argv[0]);
       return 2;
     }
   }

@@ -1004,7 +1004,7 @@ void ShowSettings() {
         h4::ApplySidePanels(i == 1);
       });
     }
-#if defined(H4_NATIVE_SYNC)
+#if defined(H4_NATIVE_SYNC) || ((defined(H4_LINUX_APP) || defined(H4_WINDOWS_APP)) && !defined(H4_WEB_APP))
     {  // who draws the frame (Auto, the GPU, the CPU): from the next start
       const std::vector<std::string> choices = h4::RendererChoices();
       std::vector<std::string> names;

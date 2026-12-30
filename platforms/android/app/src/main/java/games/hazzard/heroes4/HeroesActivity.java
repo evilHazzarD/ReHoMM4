@@ -91,6 +91,8 @@ public class HeroesActivity extends SDLActivity {
     @Override
     protected String[] getArguments() {
         String a = getIntent() != null ? getIntent().getStringExtra("args") : null;
+        if (getIntent() != null && "games.hazzard.heroes4.SAFE_MODE".equals(getIntent().getAction()))
+            a = "--safe-mode" + (a == null ? "" : " " + a);
         return a == null || a.trim().isEmpty() ? new String[0] : a.trim().split("\\s+");
     }
 

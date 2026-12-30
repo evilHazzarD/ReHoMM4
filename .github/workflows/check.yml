@@ -66,3 +66,12 @@ jobs:
           /tmp/check-save-name
           bash tools/prepare-x86recomp.sh
           bash tests/save_name/run_guest_hook.sh
+      - name: safe-mode selection and startup marker tests
+        run: |
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          c++ -std=c++17 -Wall -Wextra -Werror tests/scripts/test_safe_mode.cpp -o "$work/test_safe_mode"
+          "$work/test_safe_mode" "$work/player"
+          c++ -std=c++17 -Wall -Wextra -Werror -Ithird_party/x86recomp/src h4/src/renderer.cpp tests/scripts/test_safe_mode_renderer.cpp -o "$work/test_safe_mode_renderer"
+          "$work/test_safe_mode_renderer" "$work/preferences"
+          git -C third_party/x86recomp apply --reverse --check "$GITHUB_WORKSPACE/patches/x86recomp-zzzzzzzzzzzzzzzzzz-safe-mode.patch"

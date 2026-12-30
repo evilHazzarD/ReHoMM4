@@ -40,6 +40,11 @@ Path=$here
 Icon=$here/ReHoMM4.png
 Categories=Game;StrategyGame;
 Terminal=false
+Actions=SafeMode;
+
+[Desktop Action SafeMode]
+Name=Safe Mode (CPU renderer)
+Exec="$here/ReHoMM4" --safe-mode
 EOF2
 echo "added: $dir/heroes4-rehomm4.desktop"
 SH
