@@ -9,6 +9,7 @@
 #include <mutex>
 
 #include "filter_notice.h"
+#include "runtime/hle/touch_zoom.h"
 #include "ui_text.h"
 
 #if defined(_WIN32)
@@ -27,6 +28,14 @@ std::string g_dir;           // the player folder
 std::string g_choice = "auto";  // what <player>/renderer says
 bool g_soft = false;         // the CPU draws now (H4_GFX=soft at start)
 bool g_watch = false;        // auto on the GPU, nothing noted yet: presents are measured
+std::string g_zoom_path;
+int g_zoom_saved = 3, g_zoom_running = 3;
+bool g_zoom_override = false;
+std::string g_confirm_path;
+bool g_confirm_saved = false, g_confirm_running = false, g_confirm_override = false;
+
+
+
 
 std::string ReadWord(const std::string& path) {
   std::string w;
@@ -51,6 +60,70 @@ void WriteWord(const std::string& path, const char* w) {
 bool AutoSoft() { return ReadWord(g_dir + "/renderer_auto") == "soft"; }
 
 }  // namespace
+
+void LoadTouchZoom(const std::string& data_dir) {
+  std::lock_guard<std::mutex> l(g_mu);
+  g_zoom_path = data_dir + "/touch_zoom_max";
+  g_zoom_saved = int(recomp::TouchZoomLimit(ReadWord(g_zoom_path).c_str()));
+  const char* existing = std::getenv("H4_TOUCH_ZOOM_MAX");
+  g_zoom_override = existing != nullptr;
+  g_zoom_running = g_zoom_override ? int(recomp::TouchZoomLimit(existing)) : g_zoom_saved;
+  if (!g_zoom_override) setenv("H4_TOUCH_ZOOM_MAX", std::to_string(g_zoom_saved).c_str(), 0);
+}
+
+std::string TouchZoomLabel(bool uk) {
+  std::lock_guard<std::mutex> l(g_mu);
+  std::string label = uk ? "Масштаб жестом: " : "Pinch zoom: ";
+  label += g_zoom_saved == 1 ? (uk ? "вимкнено" : "Off") : std::to_string(g_zoom_saved) + "x";
+  if (g_zoom_override) label += uk ? " (перевизначено в env)" : " (overridden in env)";
+  else if (g_zoom_saved != g_zoom_running) label += uk ? " (з наступного запуску)" : " (from the next start)";
+  return label;
+}
+
+void NextTouchZoom() {
+  std::lock_guard<std::mutex> l(g_mu);
+  if (g_zoom_path.empty()) return;
+  const int next = g_zoom_saved == 4 ? 1 : g_zoom_saved + 1;
+  const std::string tmp = g_zoom_path + ".tmp";
+  if (FILE* f = std::fopen(tmp.c_str(), "w")) {
+    const bool wrote = std::fprintf(f, "%d", next) > 0;
+    const bool closed = std::fclose(f) == 0;
+    if (wrote && closed && std::rename(tmp.c_str(), g_zoom_path.c_str()) == 0) g_zoom_saved = next;
+    else std::remove(tmp.c_str());
+  }
+}
+
+void LoadBattlefieldConfirmation(const std::string& data_dir) {
+  std::lock_guard<std::mutex> l(g_mu);
+  g_confirm_path = data_dir + "/confirm_battlefield";
+  g_confirm_saved = ReadWord(g_confirm_path) == "1";
+  const char* existing = std::getenv("H4_CONFIRM_BATTLEFIELD");
+  g_confirm_override = existing != nullptr;
+  g_confirm_running = g_confirm_override ? std::strcmp(existing, "1") == 0 : g_confirm_saved;
+  if (!g_confirm_override) setenv("H4_CONFIRM_BATTLEFIELD", g_confirm_saved ? "1" : "0", 0);
+}
+
+std::string BattlefieldConfirmationLabel(bool uk) {
+  std::lock_guard<std::mutex> l(g_mu);
+  std::string label = uk ? "Підтвердження дій на полі бою: " : "Confirm battlefield actions: ";
+  label += g_confirm_saved ? (uk ? "два дотики" : "Two taps") : (uk ? "Вимкнено" : "Off");
+  if (g_confirm_override) label += uk ? " (перевизначено в env)" : " (overridden in env)";
+  else if (g_confirm_saved != g_confirm_running) label += uk ? " (з наступного запуску)" : " (from the next start)";
+  return label;
+}
+
+void ToggleBattlefieldConfirmation() {
+  std::lock_guard<std::mutex> l(g_mu);
+  if (g_confirm_path.empty()) return;
+  const std::string tmp = g_confirm_path + ".tmp";
+  if (FILE* f = std::fopen(tmp.c_str(), "w")) {
+    const bool wrote = std::fputs(g_confirm_saved ? "0" : "1", f) >= 0;
+    const bool closed = std::fclose(f) == 0;
+    if (wrote && closed && std::rename(tmp.c_str(), g_confirm_path.c_str()) == 0)
+      g_confirm_saved = !g_confirm_saved;
+    else std::remove(tmp.c_str());
+  }
+}
 
 void LoadRenderer(const std::string& data_dir) {
   std::lock_guard<std::mutex> l(g_mu);
