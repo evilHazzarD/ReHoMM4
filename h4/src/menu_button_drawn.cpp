@@ -43,6 +43,7 @@ extern char** environ;
 #include <vector>
 
 #include "app_ui/native.h"
+#include "touch_cancel.h"
 #include "app_ui/ui.h"
 #include "filter_notice.h"
 #if !defined(H4_WEB_APP)
@@ -141,6 +142,19 @@ bool ToPicture(float x, float y, int w, int h, float* px, float* py) {
 
 bool OnEvent(void*, SDL_Event* e) {
   std::lock_guard<std::mutex> l(g_mu);
+  if (h4::IsCanceledTouchRelease(*e)) {
+    // Drop a pending activation, but release an already held slider.
+    g_pressed = g_clicked = false;
+    g_released = true;
+    g_drag_x = -1;
+    g_point_ms = 0;
+    g_taken = false;
+    if (g_shown_pic) {
+      const float x = e->button.x, y = e->button.y;
+      g_taken = g_open || (x >= g_hit[0] && x < g_hit[2] && y >= g_hit[1] && y < g_hit[3]);
+    }
+    return true;
+  }
   if (!g_shown_pic) return true;
   if (e->type == SDL_EVENT_MOUSE_MOTION) {
     if (g_open) g_drag_x = e->motion.x;

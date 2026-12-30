@@ -11,6 +11,7 @@
 // H4_ARMY_TAP_LOG=1 logs the windows under each press.
 
 #include "army_tap.h"
+#include "touch_cancel.h"
 
 #include <atomic>
 #include <cstdint>
@@ -234,6 +235,12 @@ bool ArmyTapInput(const SDL_Event& e, int fx, int fy) {
   }
   if (!button || e.button.which == kTapDragMouse) return false;
   std::lock_guard<std::mutex> l(g_mu);
+  if (IsCanceledTouchRelease(e)) {
+    const bool taken = g_swallow;
+    g_swallow = false;
+    g_down = {};
+    return taken;
+  }
   if (e.button.button != SDL_BUTTON_LEFT) {
     g_selected = {};  // (a right click: the creature's details)
     return false;

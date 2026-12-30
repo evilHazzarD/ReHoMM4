@@ -1,6 +1,7 @@
 // The random map generator in the scenario list (random_map_ui.h).
 #include "random_map_ui.h"
 #include "army_tap.h"
+#include "touch_cancel.h"
 
 #include <SDL3/SDL.h>
 #include <sys/stat.h>
@@ -328,6 +329,7 @@ void WakeGame(const SDL_Event& e) {
   m.motion.windowID = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP ? e.button.windowID
                                                                                                     : e.key.windowID;
   m.motion.which = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP ? e.button.which : 0;
+  if (m.motion.which == SDL_TOUCH_MOUSEID) m.motion.which = 0;  // wake after synthetic cancellation
   if (m.motion.which == kTestPointer) return;  // (a test's input: its own pace)
   float x = 0, y = 0;
   PointerNow(&x, &y);
@@ -363,6 +365,15 @@ bool OnInput(const SDL_Event& e) {
   }
   bool taken = false;
   if (const auto menu = g_menu_input.load()) taken = menu(e);
+  if (IsCanceledTouchRelease(e)) {
+    // All native overlays clear their own pending press; the runtime routes the
+    // release to the guest only if the matching down reached it.
+    taken = OnInputLocked(e) || taken;
+    taken = ArmyTapInput(e, -1, -1) || taken;
+    g_redraw_requested = true;
+    WakeGame(e);
+    return taken;
+  }
   if (!taken) {
     taken = OnInputLocked(e);
     if (taken) g_redraw_requested = true;
@@ -393,6 +404,11 @@ bool OnInputLocked(const SDL_Event& e) {
       g_px = g_py = -1;
     }
     return false;
+  }
+  if (IsCanceledTouchRelease(e)) {
+    const bool taken = g_pressed != 0 || g_open;
+    g_pressed = 0;
+    return taken;
   }
   if (!g_shown) return false;
   switch (e.type) {
