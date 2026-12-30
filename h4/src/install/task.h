@@ -23,9 +23,18 @@ struct Task {
     return phase_;
   }
 
+  void SetDetail(const std::string& s) {
+    std::lock_guard<std::mutex> l(mu_);
+    detail_ = s;
+  }
+  std::string Detail() const {
+    std::lock_guard<std::mutex> l(mu_);
+    return detail_;
+  }
+
  private:
   mutable std::mutex mu_;
-  std::string phase_;
+  std::string phase_, detail_;
 };
 
 }  // namespace h4::install

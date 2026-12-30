@@ -29,6 +29,21 @@ std::vector<std::string> VerifyDir(const std::string& dir,
                                    const std::function<void(uint64_t, uint64_t)>& progress,
                                    const std::atomic<bool>& cancel);
 
+// Check an executable against a known manifest entry without exposing its host path.
+struct ExecutablePreflight {
+  bool readable = false;
+  bool matches = false;
+  uint64_t size = 0;
+  std::string sha256;
+  std::string language;  // en/de/fr/it/es when verified; empty for unknown
+};
+std::string IdentifyExecutable(bool readable, uint64_t size, const std::string& sha256,
+                               const ManifestFile& expected);
+ExecutablePreflight InspectExecutable(const std::string& path, const ManifestFile& expected);
+std::string DescribeExecutable(const ExecutablePreflight& result, const ManifestFile& expected);
+// Relative paths only; names compared as in FindInManifest.
+std::vector<std::string> MissingManifestFiles(const std::vector<std::string>& paths);
+
 // Small file helpers shared by the installer.
 bool MakeDirs(const std::string& path);
 bool RemoveTree(const std::string& path);
