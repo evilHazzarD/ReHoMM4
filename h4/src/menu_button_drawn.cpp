@@ -43,6 +43,9 @@ extern char** environ;
 #include <vector>
 
 #include "app_ui/native.h"
+#if defined(__ANDROID__)
+#include "android_update_asset.h"
+#endif
 #include "touch_cancel.h"
 #include "app_ui/ui.h"
 #include "filter_notice.h"
@@ -109,9 +112,15 @@ bool g_restart_now = false;   // a language picked (H4_RESTART): the app starts 
 // The update check: its state, shown on its panel; its threads change it under g_mu.
 enum Upd { kChecking, kLatest, kNewer, kDownloading, kDone, kFailed };
 Upd g_upd = kChecking;
+bool g_update_panel = false;
 Upd g_upd_shown = kChecking;       // what the panel was drawn with
 std::string g_upd_url, g_upd_tag, g_upd_page;  // the newer release's file, its version, its page
 std::string g_upd_file;                        // where it was downloaded to
+#if defined(__ANDROID__)
+long long g_upd_size = 0;
+std::string g_upd_digest, g_upd_progress, g_upd_progress_shown, g_upd_install_note;
+uint64_t g_upd_poll_ms = 0;
+#endif
 
 // Input, from the SDL event watch (any thread) for the guest thread's pass (under g_mu).
 bool g_hooked = false;
@@ -334,7 +343,6 @@ void SetSync(bool) {}
 SyncPanel SyncPanelFor(const std::string&) { return {}; }
 std::string SavesFolder() { return ""; }
 std::string SyncedFolder() { return ""; }
-void DownloadApk(const std::string&, const std::string&) {}
 }  // namespace h4::native
 #endif
 
@@ -375,7 +383,7 @@ const std::string kSuffix = "-macos-x86_64.dmg";
 #elif defined(H4_DRAWN_IOS)
 const std::string kSuffix = "-ios.ipa";
 #elif defined(__ANDROID__)
-const std::string kSuffix = "-android_arm64.apk";
+// Android uses a dedicated exact asset parser below.
 #elif defined(H4_WINDOWS_APP) && defined(__aarch64__)
 const std::string kSuffix = "-windows-arm64.zip";
 #elif defined(H4_WINDOWS_APP)
@@ -393,7 +401,12 @@ void SetUpd(Upd u) {
 
 // The latest release on GitHub against this app's version (a thread).
 void CheckForUpdates() {
+#if defined(__ANDROID__)
+  const std::string cached = h4::native::PendingApk();  // JNI on game's thread
+  std::thread([cached] {
+#else
   std::thread([] {
+#endif
     int status = 0;
     std::string body, error;
     h4::install::Json rel;
@@ -401,16 +414,31 @@ void CheckForUpdates() {
                               &body, &error) ||
         status != 200 || !h4::install::Json::Parse(body, &rel) || rel["tag_name"].text().empty()) {
       std::fprintf(stderr, "h4: update check failed: %s (HTTP %d)\n", error.c_str(), status);
+#if defined(__ANDROID__)
+      // A user-requested download can be completed/installed offline, even if a new
+      // GitHub metadata fetch fails. Re-use only its already validated saved metadata.
+      if (!h4::install::Json::Parse(cached, &rel) || !h4::SelectAndroidUpdate(rel).valid() ||
+          !Newer(rel["tag_name"].text(), H4_VERSION_STRING)) {
+        SetUpd(kFailed);
+        return;
+      }
+#else
       SetUpd(kFailed);
       return;
+#endif
     }
     const std::string tag = rel["tag_name"].text();
     std::string url;
+#if defined(__ANDROID__)
+    const auto asset = h4::SelectAndroidUpdate(rel);
+    url = asset.url;
+#else
     for (size_t i = 0; i < rel["assets"].size(); i++)
       if (const std::string n = rel["assets"][i]["name"].text();
           (n.rfind("reHoMM4-", 0) == 0 || n.rfind("HeroesIV-", 0) == 0) && n.size() > kSuffix.size() &&
           n.compare(n.size() - kSuffix.size(), kSuffix.size(), kSuffix) == 0)
         url = rel["assets"][i]["browser_download_url"].text();
+#endif
     std::string page = rel["html_url"].text();
     if (page.empty()) page = "https://github.com/evilHazzarD/ReHoMM4/releases";
     std::fprintf(stderr, "h4: update check: %s on GitHub, this is %s\n", tag.c_str(), H4_VERSION_STRING);
@@ -418,17 +446,46 @@ void CheckForUpdates() {
     g_upd_tag = tag;
     g_upd_url = url;
     g_upd_page = page;
+#if defined(__ANDROID__)
+    g_upd_size = asset.size;
+    g_upd_digest = asset.digest;
+    g_upd_install_note.clear();
+    g_upd_progress.clear();
+    g_upd_poll_ms = 0;
+#endif
     g_upd = Newer(tag, H4_VERSION_STRING) ? kNewer : kLatest;
   }).detach();
 }
+
+#if defined(__ANDROID__)
+// Called only on the game's thread, with g_mu held. Query the system download at most
+// once a second; hashes are verified asynchronously on Java's worker.
+void PollApk() {
+  if (g_upd_url.empty() || g_upd_tag.empty() || (g_upd != kNewer && g_upd != kDownloading && g_upd != kDone)) return;
+  const uint64_t now = SDL_GetTicks();
+  if (g_upd_poll_ms && now - g_upd_poll_ms < 1000) return;
+  g_upd_poll_ms = now;
+  const auto status = h4::native::ApkStatus(g_upd_tag, g_upd_size, g_upd_digest);
+  if (status == "none") return;
+  if (status == "ready") g_upd = kDone;
+  else if (status == "pending" || status == "verifying" || status.rfind("downloading|", 0) == 0) g_upd = kDownloading;
+  else if (status.rfind("failed|", 0) == 0) g_upd = kFailed;
+  g_upd_progress = status;
+}
+#endif
 
 // The newer release's file: into Downloads (never over a file there; a thread; the Mac: its .dmg
 // opened, which mounts it), or Android's DownloadManager's (its notification installs it).
 void DownloadUpdate() {
   const std::string url = g_upd_url, tag = g_upd_tag;  // (under g_mu)
 #if defined(__ANDROID__)
-  h4::native::DownloadApk(url, tag);
-  g_upd = kDone;
+  g_upd_install_note.clear();
+  g_upd_progress = "pending";
+  g_upd_poll_ms = 0;
+  if (!h4::native::DownloadApk(url, tag, g_upd_size, g_upd_digest)) {
+    g_upd_progress = "failed|enqueue";
+    g_upd = kFailed;
+  } else g_upd = kDownloading;
 #else
   std::thread([url, tag] {
     int status = 0;
@@ -640,8 +697,12 @@ void PickLanguage(const std::string& code) {
 
 #if defined(H4_UPDATES)
 void ShowUpdate() {
+  g_update_panel = true;
   g_panel.Set(kSettingsW, UiLang(), [](Ui& ui) {
     g_upd_shown = g_upd;
+#if defined(__ANDROID__)
+    g_upd_progress_shown = g_upd_progress;
+#endif
     std::string v = g_upd_tag;
     if (!v.empty() && v[0] == 'v') v.erase(0, 1);
     const std::string have = H4_VERSION_STRING;
@@ -666,6 +727,10 @@ void ShowUpdate() {
         buttons.push_back({ui.T("Open the release"), [] { h4::native::OpenUrl(g_upd_page); }});
 #else
         ui.Paragraph(h4::TrIn(ui.lang(), "ReHoMM4 {1} (you have {2})", {g_upd_tag, have}), true);
+#if defined(__ANDROID__)
+        if (g_upd_url.empty())
+          ui.Paragraph(ui.T("No verified Android package is listed. Open the release to update manually."), true);
+#endif
         if (!g_upd_url.empty())
           buttons.push_back({ui.T("Download"), [] {
                                g_upd = kDownloading;
@@ -679,13 +744,35 @@ void ShowUpdate() {
       }
       case kDownloading:
         ui.Title(ui.T("Updates"));
+#if defined(__ANDROID__)
+        if (g_upd_progress == "verifying")
+          ui.Paragraph(ui.T("Verifying the APK…"), true);
+        else if (g_upd_progress == "pending")
+          ui.Paragraph(ui.T("Download queued. Waiting for the network…"), true);
+        else if (g_upd_progress.rfind("downloading|", 0) == 0)
+          ui.Paragraph(h4::TrIn(ui.lang(), "Downloading the new version… {1}%", {g_upd_progress.substr(12)}), true);
+        else
+          ui.Paragraph(ui.T("Downloading the new version…"), true);
+        ui.Buttons({{ui.T("Later"), [] { ShowSettings(); }}});
+#else
         ui.Paragraph(ui.T("Downloading the new version…"), true);
+#endif
         break;
       case kDone:
         ui.Title(ui.T("Updates"));
 #if defined(__ANDROID__)
-        ui.Paragraph(ui.T("The APK is downloading into Downloads. When it is done, tap its notification to install "
-                          "it (Android asks to allow installing from that source)."), true);
+        ui.Paragraph(ui.T("The APK is downloaded and verified. Install it over the current app to keep your saves."), true);
+        if (!g_upd_install_note.empty()) ui.Paragraph(ui.T(g_upd_install_note.c_str()), true);
+        ui.Buttons({{ui.T("Install"), [] {
+                      const std::string result = h4::native::InstallApk(g_upd_tag, g_upd_size, g_upd_digest);
+                      g_upd_install_note = result == "permission" ?
+                          "Allow installation from ReHoMM4 in Android settings, return and tap Install again." :
+                          result == "opened" ? "Confirm the update in Android's installer." :
+                          "Could not open Android's installer. Try again or open the release.";
+                      ShowUpdate();
+                    }}, {ui.T("Open the release"), [] { h4::native::OpenUrl(g_upd_page); }},
+                    {ui.T("Later"), [] { ShowSettings(); }}});
+        break;
 #elif defined(H4_DRAWN_MAC)
         ui.Paragraph(h4::TrIn(ui.lang(), "ReHoMM4 {1} is in Downloads ({2}). Quit the game and drag ReHoMM4 into "
                                          "Applications, replacing the old one (an old Heroes IV, if there, to the Bin).",
@@ -702,6 +789,22 @@ void ShowUpdate() {
         break;
       case kFailed:
         ui.Title(ui.T("Updates"));
+#if defined(__ANDROID__)
+        if (!g_upd_url.empty() && g_upd_progress.rfind("failed|", 0) == 0) {
+          ui.Paragraph(ui.T("The APK could not be downloaded or verified. Retry or open the release."), true);
+          const std::string reason = g_upd_progress.substr(7);
+          if (reason == "space") ui.Paragraph(ui.T("Not enough free storage."), true);
+          else if (reason == "network") ui.Paragraph(ui.T("The download connection failed."), true);
+          else if (reason == "destination") ui.Paragraph(ui.T("The download destination is unavailable."), true);
+          else if (reason == "verification" || reason == "size")
+            ui.Paragraph(ui.T("Package verification failed. Do not install this download."), true);
+          else ui.Paragraph(h4::TrIn(ui.lang(), "Download error: {1}", {reason}), true);
+          ui.Buttons({{ui.T("Retry"), [] { g_upd = kDownloading; DownloadUpdate(); }},
+                      {ui.T("Open the release"), [] { h4::native::OpenUrl(g_upd_page); }},
+                      {ui.T("Later"), [] { ShowSettings(); }}});
+          break;
+        }
+#endif
         ui.Paragraph(ui.T("Could not reach GitHub. Try again later."), true);
         ui.Buttons({{"OK", [] { ShowSettings(); }}});
         break;
@@ -983,6 +1086,7 @@ void ShowTouchControls() {
 }
 
 void ShowSettings() {
+  g_update_panel = false;
   g_panel.Set(kSettingsW, UiLang(), [](Ui& ui) {
     ui.Close(Close);
     ui.Title(std::string(ui.T("Settings")) + " ReHoMM4 v" H4_VERSION_STRING);
@@ -994,6 +1098,10 @@ void ShowSettings() {
 #if defined(H4_UPDATES)
       row.push_back({ui.T(newer ? "Update available" : "Check for updates"), [] {
                        g_upd = kChecking;
+#if defined(__ANDROID__)
+                       g_upd_url.clear();
+                       g_upd_progress.clear();
+#endif
                        ShowUpdate();
                        CheckForUpdates();
                      }});
@@ -1198,6 +1306,10 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
 #if defined(H4_UPDATES)
       else if (p == "update") {
         g_upd = kChecking;
+#if defined(__ANDROID__)
+        g_upd_url.clear();
+        g_upd_progress.clear();
+#endif
         ShowUpdate();
         CheckForUpdates();
       }
@@ -1245,7 +1357,11 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
     }
   }
 #if defined(H4_UPDATES)
-  if (g_open && g_upd != g_upd_shown) g_panel.Invalidate();  // the update check's thread got further
+#if defined(__ANDROID__)
+  if (g_open && g_update_panel) PollApk();
+  if (g_open && g_update_panel && g_upd_progress != g_upd_progress_shown) g_panel.Invalidate();
+#endif
+  if (g_open && g_update_panel && g_upd != g_upd_shown) g_panel.Invalidate();  // the update check's thread got further
 #endif
   if (g_open && g_wn != g_wn_shown) g_panel.Invalidate();  // the releases came
 

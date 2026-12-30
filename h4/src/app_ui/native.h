@@ -40,7 +40,12 @@ SyncPanel SyncPanelFor(const std::string& lang);
 std::string SavesFolder();
 std::string SyncedFolder();
 
-// Android: the update's .apk downloaded by the system (its notification installs it).
-void DownloadApk(const std::string& url, const std::string& tag);
+// Android: persisted system download, verified before an explicit installer handoff.
+#if defined(__ANDROID__)
+std::string PendingApk();
+bool DownloadApk(const std::string& url, const std::string& tag, long long size, const std::string& digest);
+std::string ApkStatus(const std::string& tag, long long size, const std::string& digest);
+std::string InstallApk(const std::string& tag, long long size, const std::string& digest);
+#endif
 
 }  // namespace h4::native
