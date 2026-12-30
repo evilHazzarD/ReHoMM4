@@ -33,6 +33,21 @@ int main(int argc, char** argv) {
   { std::ofstream out(path, std::ios::binary); out << "ab"; }
   r = InspectExecutable(path, expected);
   assert(r.readable && !r.matches && r.size == 2);
+  assert(IdentifyExecutable(true, 3, expected.sha256, expected) == "en");
+  assert(IdentifyExecutable(true, 2, expected.sha256, expected).empty());
+  const std::pair<const char*, const char*> aliases[] = {
+    {"b171788633a63c38e28016b379ae97e033c880d259a5103fd006adcfcd4e4c57", "de"},
+    {"a6f8d14af6add9e630addd37df29a7803f074f88fbc58a744817ae860cfa5701", "fr"},
+    {"6a3c699d2d3d6e96d8f6fdc9c17fde6e03126a3073d1b7a754cb51bd5b32a023", "it"},
+    {"bfc9eb079fbc3c74c879a9e90486479970f2a7cd450a6adad31ca12372809e93", "es"},
+  };
+  for (const auto& [hash, lang] : aliases) {
+    assert(IdentifyExecutable(true, 3, hash, expected) == lang);
+    assert(IdentifyExecutable(false, 3, hash, expected).empty());
+    std::string wrong = hash;
+    wrong[0] = wrong[0] == '0' ? '1' : '0';
+    assert(IdentifyExecutable(true, 3, wrong, expected).empty());
+  }
   std::vector<std::string> have;
   for (const auto& m : Manifest()) {
     std::string p = m.path;

@@ -1,6 +1,9 @@
 // iOS: the screen's safe area (the notch, the rounded corners), so the game
 // is shown, and touched, inside it (main.cpp, gfx::SetOutputInsets).
 
+
+#include <string>
+
 #import <UIKit/UIKit.h>
 
 namespace h4 {

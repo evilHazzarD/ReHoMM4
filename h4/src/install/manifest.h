@@ -35,7 +35,10 @@ struct ExecutablePreflight {
   bool matches = false;
   uint64_t size = 0;
   std::string sha256;
+  std::string language;  // en/de/fr/it/es when verified; empty for unknown
 };
+std::string IdentifyExecutable(bool readable, uint64_t size, const std::string& sha256,
+                               const ManifestFile& expected);
 ExecutablePreflight InspectExecutable(const std::string& path, const ManifestFile& expected);
 std::string DescribeExecutable(const ExecutablePreflight& result, const ManifestFile& expected);
 // Relative paths only; names compared as in FindInManifest.

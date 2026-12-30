@@ -9,6 +9,7 @@
 #                                       (Steam Deck; `linux` is the same)
 #   platforms/build.sh linux-arm64     ->  .cache/outputs/linux-arm64/dist/HeroesIV-linux-arm64.tar.gz
 #   platforms/build.sh windows-x86_64  ->  .cache/outputs/windows-x86_64/dist/HeroesIV-windows-x86_64.zip
+#   platforms/build.sh windows-arm64   ->  .cache/outputs/windows-arm64/dist/HeroesIV-windows-arm64.zip (llvm-mingw)
 #   platforms/build.sh switch          ->  .cache/outputs/switch/dist/ReHoMM4.nro (Switch homebrew)
 #   platforms/build.sh switch2         ->  .cache/outputs/switch2/dist/ReHoMM4.nro (requires ounce-devkit)
 #   platforms/build.sh macos-arm64     ->  .cache/outputs/macos-arm64/dist/ReHoMM4.app (+ HeroesIV-macos-arm64.dmg)
@@ -25,10 +26,15 @@ X="$ROOT/third_party/x86recomp"
 HOST_DEPS="$X/out/build/release/_deps"
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
+bash "$ROOT/tools/prepare-x86recomp.sh"
+
 # h4/generated lifted again when what it is made from changed (tools/lift.sh).
 bash "$ROOT/tools/lift.sh" || die "lifting heroes4.exe failed (tools/lift.sh)"
 [[ -d "$HOST_DEPS/softfloat-src" ]] || die "no host build of x86recomp: run tools/build.sh first"
 if [[ ! -f "$PREFIX/lib/libavcodec.a" || ! -f "$PREFIX/lib/librecomp_innoextract.a" ]] ||
+   [[ "$(cat "$PREFIX/lib/librecomp_innoextract.patches" 2>/dev/null)" != "$(cat "$ROOT"/libs/innoextract/patches/*.patch "$ROOT"/libs/innoextract/lib-patches/*.patch | shasum -a 256 | cut -c1-64)" ]] ||
+   { [[ $TARGET == switch* ]] &&
+     ! cmp -s "$ROOT/platforms/switch/sdl-touch.patch" "$PREFIX/share/sdl-touch.patch"; } ||
    { [[ $TARGET == switch2 ]] &&
      ! cmp -s "$ROOT/platforms/switch/sdl-switch2-display.patch" "$PREFIX/share/sdl-switch2-display.patch"; }; then
   bash "$ROOT/platforms/deps.sh" "$TARGET"

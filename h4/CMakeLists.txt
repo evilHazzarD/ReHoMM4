@@ -25,6 +25,12 @@ set(X86RECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/x86recomp"
     CACHE PATH "x86recomp source tree")
 
 enable_testing()
+if(IOS)
+  # The guest's address space: 1.25 GiB as on the web (web/CMakeLists.txt), not Windows'
+  # 2 GiB: without the extended-virtual-addressing entitlement (a free developer account) a
+  # 2 GB iPad would not give 2 GiB in one piece. The game reserves far less.
+  add_compile_definitions(RECOMP_GUEST_TOP32=0x50000000u)
+endif()
 add_subdirectory("${X86RECOMP_DIR}" x86recomp)
 
 # The game: runtime + HLE + lifted code (generated/, produced by recomp_lift).
@@ -32,6 +38,8 @@ recomp_add_lifted(h4_lifted "${CMAKE_CURRENT_SOURCE_DIR}/generated")
 if(TARGET h4_lifted)
   option(H4_DEBUG_HOOKS "Dev instrumentation of lifted functions (needs the replace lines in lifter.manifest)" OFF)
   set(_h4_sources src/main.cpp src/hle_extra.cpp src/resolution.cpp src/smooth.cpp)
+  list(APPEND _h4_sources src/directplay/dpnet.cpp src/directplay/net.c)
+  set_source_files_properties(src/main.cpp PROPERTIES COMPILE_DEFINITIONS H4_DIRECTPLAY)
   if(H4_DEBUG_HOOKS)
     list(APPEND _h4_sources src/debug_hooks.cpp)
   endif()
@@ -40,11 +48,11 @@ if(TARGET h4_lifted)
   # multiply-add) so a seed makes the same map on every target.
   set(_h4_random_map src/random_map/bodies.cpp src/random_map/catalog.cpp src/random_map/container.cpp
       src/random_map/font.cpp src/random_map/generator.cpp src/random_map/objects.cpp
-      src/random_map/hero_card.cpp src/random_map/locale.cpp src/random_map/map_settings.cpp src/random_map/panel.cpp
-      src/random_map/resources.cpp src/random_map/scenario.cpp src/random_map/translations.cpp
+      src/random_map/hero_card.cpp src/random_map/locale.cpp src/random_map/map_settings.cpp src/random_map/panel.cpp src/random_map/art.cpp
+      src/random_map/resources.cpp src/random_map/scenario.cpp
       src/random_map/storage.cpp src/random_map/template.cpp src/random_map/templates_shipped.cpp src/random_map/tiles.cpp src/random_map/transitions.cpp)
   set_source_files_properties(${_h4_random_map} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
-  list(APPEND _h4_sources src/random_map_ui.cpp src/filter_notice.cpp src/renderer.cpp ${_h4_random_map})
+  list(APPEND _h4_sources src/random_map_ui.cpp src/army_tap.cpp src/filter_notice.cpp src/renderer.cpp src/ui_text.cpp ${_h4_random_map})
   set(_h4_libs recomp_runtime recomp_mss32 recomp_dsound recomp_bink recomp_d3d7)
   # H4_DESKTOP_APP: the Linux (Steam Deck) and Mac app builds, made like the mobile ones
   # (platforms/build.sh linux|macos-*): one binary with the in-app installer, the translation and the
@@ -60,6 +68,8 @@ if(TARGET h4_lifted)
     list(APPEND _h4_sources src/install/installer.cpp src/install/gog.cpp src/install/inno.cpp
          src/install/manifest.cpp src/install/json.cpp src/install/hash.cpp
          src/language.cpp src/intro.cpp src/window_mode.cpp src/pad_config.cpp)
+    # The settings over the main menu, drawn into the frame (src/menu_button.h, src/app_ui/).
+    list(APPEND _h4_sources src/menu_button_drawn.cpp src/app_ui/text.cpp src/app_ui/ui.cpp)
     find_library(H4_INNOEXTRACT recomp_innoextract REQUIRED)
     find_library(H4_LZMA lzma REQUIRED)
     find_path(H4_INNOEXTRACT_INCLUDE recomp_innoextract.h REQUIRED)
@@ -82,7 +92,7 @@ if(TARGET h4_lifted)
     target_compile_definitions(h4 PRIVATE H4_DESKTOP_APP=1)
     target_link_libraries(h4 PRIVATE ${H4_INNOEXTRACT} ${H4_LZMA} z bz2 iconv "-framework AppKit" "-framework WebKit")
   elseif(H4_SWITCH_APP)
-    add_executable(h4 ${_h4_sources} src/install/platform_switch.cpp src/menu_button_linux.cpp
+    add_executable(h4 ${_h4_sources} src/install/platform_switch.cpp
                    $<TARGET_OBJECTS:h4_lifted>)
     set_target_properties(h4 PROPERTIES OUTPUT_NAME heroes4 SUFFIX ".elf")
     target_compile_definitions(h4 PRIVATE H4_SWITCH_APP=1)
@@ -91,7 +101,7 @@ if(TARGET h4_lifted)
     # Threads without a stack size get 8 MB, not libnx's 128 KB (install/platform_switch.cpp).
     target_link_options(h4 PRIVATE "-Wl,--wrap=pthread_create")
   elseif(H4_DESKTOP_APP)
-    add_executable(h4 ${_h4_sources} src/install/platform_desktop.cpp src/menu_button_linux.cpp
+    add_executable(h4 ${_h4_sources} src/install/platform_desktop.cpp
                    src/save_sync.cpp $<TARGET_OBJECTS:h4_lifted>)
     set_target_properties(h4 PROPERTIES OUTPUT_NAME heroes4 BUILD_WITH_INSTALL_RPATH ON
                           INSTALL_RPATH "$ORIGIN/lib")
@@ -105,11 +115,20 @@ if(TARGET h4_lifted)
     add_executable(h4 ${_h4_sources} src/install/installer.cpp src/install/gog.cpp src/install/inno.cpp
                    src/install/manifest.cpp src/install/json.cpp src/install/hash.cpp src/install/platform_windows.cpp
                    src/language.cpp src/intro.cpp src/window_mode.cpp src/pad_config.cpp src/save_sync.cpp
-                   src/menu_button_linux.cpp windows_icon.rc $<TARGET_OBJECTS:h4_lifted>)
+                   windows_icon.rc $<TARGET_OBJECTS:h4_lifted>)
     set_target_properties(h4 PROPERTIES OUTPUT_NAME heroes4)
     target_compile_definitions(h4 PRIVATE H4_DESKTOP_APP=1 H4_WINDOWS_APP=1)
     target_link_libraries(h4 PRIVATE ${H4_INNOEXTRACT} ${H4_LZMA} ${H4_ZLIB} winhttp shell32 ole32 uuid)
     target_link_options(h4 PRIVATE -static-libstdc++ -static-libgcc)
+    # llvm-mingw (windows-arm64): lld's COFF linker has no --no-as-needed, which the runtime asks of
+    # its users for shared HLE libraries (a PE links nothing it does not use; these are static here).
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+      get_target_property(_rt_opts recomp_runtime INTERFACE_LINK_OPTIONS)
+      if(_rt_opts)
+        list(REMOVE_ITEM _rt_opts "LINKER:--no-as-needed")
+        set_target_properties(recomp_runtime PROPERTIES INTERFACE_LINK_OPTIONS "${_rt_opts}")
+      endif()
+    endif()
   elseif(ANDROID)
     # SDLActivity loads libmain.so and calls its SDL_main (SDL_main.h).
     add_library(h4 SHARED ${_h4_sources} src/install/platform_android.cpp src/menu_button_android.cpp
@@ -164,7 +183,7 @@ if(TARGET h4_lifted)
       OUTPUT_NAME "ReHoMM4"
       MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/../platforms/ios/Info.plist.in"
       MACOSX_BUNDLE_GUI_IDENTIFIER "${H4_BUNDLE_ID}"
-      MACOSX_BUNDLE_BUNDLE_NAME "Heroes IV"
+      MACOSX_BUNDLE_BUNDLE_NAME "ReHoMM4"
       MACOSX_BUNDLE_SHORT_VERSION_STRING "${H4_VERSION}"
       MACOSX_BUNDLE_BUNDLE_VERSION "${H4_BUILD}"
       RESOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../platforms/ios/LaunchScreen.storyboard"
@@ -186,6 +205,9 @@ if(TARGET h4_lifted)
     add_executable(h4 ${_h4_sources} $<TARGET_OBJECTS:h4_lifted>)
   endif()
   recomp_link_hle(h4 ${_h4_libs})
+  if(WIN32)
+    target_link_libraries(h4 PRIVATE ws2_32)
+  endif()
   target_link_libraries(h4 PRIVATE ${H4_ZLIB})  # the generator's maps are gzipped
   if(ANDROID OR IOS OR H4_DESKTOP_APP OR H4_WINDOWS_APP OR H4_SWITCH_APP)
     target_include_directories(h4 PRIVATE src ${H4_INNOEXTRACT_INCLUDE})
@@ -200,6 +222,14 @@ if(TARGET h4_lifted)
       target_compile_definitions(h4 PRIVATE H4_LANGUAGES_INC="${H4_LANGUAGES_INC}")
       set_property(SOURCE src/language.cpp APPEND PROPERTY OBJECT_DEPENDS "${H4_LANGUAGES_INC}")
     endif()
+  endif()
+  # The app's words in the game's languages (src/ui_text.h): h4/ui_text/*.json built in.
+  include(cmake/ui_text.cmake)
+  h4_ui_text(h4)
+  if(ANDROID OR IOS OR H4_DESKTOP_APP OR H4_WINDOWS_APP OR H4_SWITCH_APP)
+    # The settings' own fonts (src/app_ui/text.h): h4/fonts/*.ttf built in, drawn with stb_truetype.
+    include(cmake/ui_fonts.cmake)
+    h4_ui_fonts(h4)
   endif()
   # Our HLE handlers (hle_extra.cpp, ...) override the runtime's in any link order.
   target_compile_definitions(h4 PRIVATE RECOMP_HLE_PRIORITY=1)

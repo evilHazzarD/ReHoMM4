@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <set>
 #include <vector>
+#include <utility>
 
 #include "install/hash.h"
 
@@ -86,6 +87,23 @@ std::vector<std::string> VerifyDir(const std::string& dir,
   return bad;
 }
 
+// The four known same-build aliases retain the existing exact digest allowlist.
+std::string IdentifyExecutable(bool readable, uint64_t size, const std::string& sha256,
+                               const ManifestFile& expected) {
+  if (!readable) return {};
+  if (size == expected.size && sha256 == expected.sha256) return "en";
+  static constexpr std::pair<const char*, const char*> kExeAliases[] = {
+      {"b171788633a63c38e28016b379ae97e033c880d259a5103fd006adcfcd4e4c57", "de"},
+      {"a6f8d14af6add9e630addd37df29a7803f074f88fbc58a744817ae860cfa5701", "fr"},
+      {"6a3c699d2d3d6e96d8f6fdc9c17fde6e03126a3073d1b7a754cb51bd5b32a023", "it"},
+      {"bfc9eb079fbc3c74c879a9e90486479970f2a7cd450a6adad31ca12372809e93", "es"},
+  };
+
+  for (const auto& [hash, code] : kExeAliases)
+    if (sha256 == hash) return code;
+  return {};
+}
+
 ExecutablePreflight InspectExecutable(const std::string& path, const ManifestFile& expected) {
   ExecutablePreflight result;
   FILE* f = fopen(path.c_str(), "rb");
@@ -100,18 +118,24 @@ ExecutablePreflight InspectExecutable(const std::string& path, const ManifestFil
   fclose(f);
   if (!result.readable) return result;
   result.sha256 = h.HexDigest();
-  result.matches = result.size == expected.size && result.sha256 == expected.sha256;
+  result.language = IdentifyExecutable(result.readable, result.size, result.sha256, expected);
+  result.matches = !result.language.empty();
   return result;
 }
 
 std::string DescribeExecutable(const ExecutablePreflight& result, const ManifestFile& expected) {
-  if (result.matches)
-    return "Detected executable: GOG Complete 3.0 win11 GOG 0.2 (76223), English.";
+  if (result.matches) {
+    const std::string language = result.language == "en" ? "English (76223)" :
+                                 result.language == "de" ? "German" :
+                                 result.language == "fr" ? "French" :
+                                 result.language == "it" ? "Italian" : "Spanish";
+    return "Detected executable: GOG Complete 3.0 win11 GOG 0.2, " + language + ".";
+  }
   std::string text = "Detected executable: unknown version/language. ";
   if (!result.readable) return text + "heroes4.exe is missing or unreadable.";
-  return text + "heroes4.exe: " + std::to_string(result.size) + " bytes; expected " +
+  return text + "heroes4.exe: " + std::to_string(result.size) + " bytes; English reference " +
          std::to_string(expected.size) + ". SHA-256: " + result.sha256 +
-         "; expected " + expected.sha256 + ".";
+         "; English reference " + expected.sha256 + ".";
 }
 
 std::vector<std::string> MissingManifestFiles(const std::vector<std::string>& paths) {
