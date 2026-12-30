@@ -423,7 +423,7 @@ async function gameState() {
   const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', await exe.arrayBuffer()))]
     .map((b) => b.toString(16).padStart(2, '0')).join('');
   try {
-    await (await opfsDir(['ReHoMM4'], false)).getFileHandle(`code-3-${digest}.wasm`);
+    await (await opfsDir(['ReHoMM4'], false)).getFileHandle(`code-4-${digest}.wasm`);
     return { kind: 'ready' };
   } catch (e) { return { kind: 'prepare', digest }; }
 }

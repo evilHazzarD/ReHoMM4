@@ -38,7 +38,7 @@ self.addEventListener('message', async ({data}) => {
     const root = await navigator.storage.getDirectory();
     const app = await root.getDirectoryHandle('ReHoMM4', {create: true});
     // The emitter's output version, as web/src/dynamic_host.cpp: another version is converted again.
-    const name = `code-3-${digest}.wasm`;
+    const name = `code-4-${digest}.wasm`;
     const file = await app.getFileHandle(name, {create: true});
     // The code written as the converter makes it, in pieces (h4EmitWrite): never whole in this
     // worker's memory. (a worker: the sync access handle every browser with this storage has;
