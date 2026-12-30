@@ -2,6 +2,31 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.5.8
+
+A better experience on touch screens, easier saves and recovery, and a more reliable Android updater.
+
+### Playing and saving
+
+- **Continue Game.** Resume the newest valid saved game from the main menu. If the automatic selection cannot be safely matched, the original Load Game dialog opens instead.
+- **Save names.** The manual Save dialog suggests an unused timestamped filename. You can save without a keyboard, rename it, or select an existing save as before.
+- **Save Manager.** Keep up to five distinct startup backup generations (including a backup on the first launch after an update). Browser players can import and export portable save archives; the native command-line tool supports the same format. Imports do not overwrite existing saves. These are startup backups, not per-turn autosave rotation.
+- **Touch Drag Mode.** An optional setting makes a stationary touch hold the left button for moving troops and artifacts. Two-finger right-click remains available; the default long-press gesture is unchanged.
+- **Combat touch confirmation.** An optional second tap confirms battlefield actions, and the pinch zoom limit is adjustable. Canceled touches no longer activate Continue or captured menu buttons.
+
+### Stability and updates
+
+- **Safe Mode.** Start with the CPU renderer using the safe-mode launch option, or recover from a confirmed first GPU-device creation failure on the next startup in Auto mode. Explicit renderer choices take precedence.
+- **Android updater.** Downloads persist in the background, show actual progress and errors, and can be retried. The updater verifies the compatible APK, its size, SHA-256, package, version and signing certificate before offering the standard Android installer. If the old 0.5.7 updater cannot download this release, download the APK manually once and install it over the existing app; do not uninstall the game first.
+- **Switch 2.** Added the contributor’s surface-size patch and default layout adjustment to address startup/graphics issues. Real-console retesting is still needed.
+- **Flight.** Fixed the crash path caused by shadow interpolation after the Flight spell.
+- **GOG import and localization diagnostics.** Clearer explanations of unsupported executable digests, missing or mismatched archives, and language-pack validation; verification is not weakened.
+- **Share diagnostics.** Export a reviewed diagnostic summary with recognized error markers, without including raw logs or saved games by default.
+
+### Verification
+
+Automated repository checks and combined synthetic regression tests pass. The current development code was built and started on an Apple Silicon Mac with Metal; real device tests for the Android updater, Switch 2, combat and save/load behavior remain important.
+
 ## 0.5.7
 
 The battle field fits the screen, and the Switch keeps one layout in the dock and in the hands.
