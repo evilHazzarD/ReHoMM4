@@ -17,6 +17,9 @@ namespace h4::native {
 bool OpenUrl(const std::string& url);
 // The files app (Finder, Explorer, Android's Files) at the folder `path`. False: none.
 bool RevealFolder(const std::string& path);
+// Android/iOS: present the OS text share chooser. Mac: copy reviewed text.
+// The caller has already displayed the exact report and received an explicit click.
+bool ShareDiagnostics(const std::string& report);
 
 // The save sync where the system keeps it (iOS, the Mac: iCloud Drive or a picked folder,
 // save_sync_apple.mm; Android: a picked folder, SaveSync.java). Elsewhere (Linux, Windows) it is

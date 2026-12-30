@@ -113,6 +113,23 @@ public class HeroesActivity extends SDLActivity {
         return true;
     }
 
+    // Called only after the drawn diagnostics preview's explicit Share action.
+    public static boolean h4ShareDiagnostics(final String report) {
+        final HeroesActivity a = self();
+        if (a == null) return false;
+        a.runOnUiThread(() -> {
+            try {
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("text/plain");
+                send.putExtra(Intent.EXTRA_TEXT, report);
+                a.startActivity(Intent.createChooser(send, null));
+            } catch (Exception e) {
+                android.widget.Toast.makeText(a, "Could not share diagnostics", android.widget.Toast.LENGTH_SHORT).show();
+            }
+        });
+        return true;
+    }
+
     // The Files app at a folder: the synced one (its label, SaveSync.syncedFolderLabel) or one of
     // the app's own.
     public static boolean h4OpenFolder(final String path) {

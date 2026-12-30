@@ -175,7 +175,7 @@ about 1.7 GB; on 2–3 GB devices iOS may close it).
 
 The site updates itself: the web app picks up a new version when it is opened. Removing the icon
 from the Home Screen deletes the web app's game files and saves. If something fails, the page's
-log (**Copy the log**) says where.
+log (**Share diagnostics** for the privacy-preserving report, or **Copy raw log** after review) says where.
 
 ### Android
 
@@ -425,8 +425,14 @@ Older installers (such as the German 3.0 of build 25023) do not work.
 again online.
 
 **The game crashed or behaves oddly.** Open an [issue](https://github.com/evilHazzarD/ReHoMM4/issues),
-say which device, and attach the log `h4.log` and the newest file of `crashes/`. They are in the
-game's player folder:
+say which device. In ⚙ → **Share diagnostics**, review the sanitized summary, then explicitly
+share on Android/iPhone/iPad, copy on Mac, or export a local report. On Linux, Windows and Switch
+export writes a new `player/diagnostics-N/report.txt` without replacing earlier reports. In the
+browser, open Share diagnostics from settings or the start/error page to copy or download the
+reviewed report. It contains only version, platform, renderer when known and counts of recognized
+error markers, not raw logs, paths, credentials, save names or device identifiers. Nothing is sent
+automatically. If more detail is needed, review and redact the raw log `h4.log` and the newest file
+in `crashes/` before sharing. They are in the game's player folder:
 
 | Device | Player folder |
 |---|---|

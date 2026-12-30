@@ -17,6 +17,16 @@ bool OpenUrl(const std::string& url) {
   return true;
 }
 
+bool ShareDiagnostics(const std::string& report) {
+  NSString* text = @(report.c_str());
+  if (!text) return false;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [NSPasteboard.generalPasteboard clearContents];
+    [NSPasteboard.generalPasteboard setString:text forType:NSPasteboardTypeString];
+  });
+  return true;
+}
+
 bool RevealFolder(const std::string& path) {
   NSString* p = @(path.c_str());
   [NSFileManager.defaultManager createDirectoryAtPath:p withIntermediateDirectories:YES attributes:nil error:nil];

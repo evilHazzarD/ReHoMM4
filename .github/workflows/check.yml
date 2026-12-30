@@ -42,3 +42,10 @@ jobs:
         run: bash tests/scripts/install_preflight.sh
       - name: collage tool compiles
         run: c++ -std=c++17 -Wall -fsyntax-only tools/re/collage/collage.cpp
+      - name: diagnostics privacy tests
+        run: |
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          c++ -std=c++17 -Wall -Wextra -Werror tests/scripts/diagnostics.cpp -o "$scratch/test"
+          "$scratch/test" "$scratch/player"
+          node tests/scripts/diagnostics_web.cjs

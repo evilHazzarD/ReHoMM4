@@ -45,6 +45,9 @@ extern char** environ;
 #include "app_ui/native.h"
 #include "app_ui/ui.h"
 #include "filter_notice.h"
+#if !defined(H4_WEB_APP)
+#include "diagnostics.h"
+#endif
 #include "intro.h"
 #include "language.h"
 #include "menu_button.h"
@@ -310,6 +313,7 @@ bool RevealFolder(const std::string& path) {
   return OpenUrl(path);
 #endif
 }
+bool ShareDiagnostics(const std::string&) { return false; }
 bool HasSyncChoice() { return false; }
 bool SyncOn() { return false; }
 void SetSync(bool) {}
@@ -545,6 +549,60 @@ void ShowMessage(const std::string& title, const std::string& text,
     else ui.Buttons(buttons);
   });
   g_open = true;
+}
+
+// Review a frozen, sanitized snapshot; only explicit Share/Copy/Export can send it
+// to the platform's chooser, clipboard or a new local file.
+void ShowDiagnostics() {
+#if defined(H4_WEB_APP)
+  // Browser's actual user gesture will occur in the page preview dialog.
+  g_open = false;
+  MAIN_THREAD_ASYNC_EM_ASM({ if (Module.h4Status) Module.h4Status('diagnostics'); });
+#else
+#if defined(__ANDROID__)
+  constexpr const char* platform = "Android";
+#elif defined(H4_DRAWN_IOS)
+  constexpr const char* platform = "iOS/iPadOS";
+#elif defined(H4_DRAWN_MAC)
+  constexpr const char* platform = "macOS";
+#elif defined(H4_WINDOWS_APP)
+  constexpr const char* platform = "Windows";
+#elif defined(H4_SWITCH_APP)
+#if defined(__SWITCH2__)
+  constexpr const char* platform = "Switch 2";
+#else
+  constexpr const char* platform = "Switch";
+#endif
+#else
+  constexpr const char* platform = "Linux";
+#endif
+  const std::string report = h4::diagnostics::Report(H4_VERSION_STRING, platform);
+  const std::string lang = UiLang();
+  std::vector<std::pair<std::string, std::function<void()>>> buttons;
+#if defined(H4_NATIVE_SYNC)
+#if defined(H4_DRAWN_MAC)
+  buttons.push_back({h4::TrIn(lang, "Copy"), [report, lang] {
+    if (h4::native::ShareDiagnostics(report))
+      ShowMessage("", h4::TrIn(lang, "Diagnostics copied."));
+    else
+      ShowMessage("", h4::TrIn(lang, "Could not share diagnostics."));
+  }});
+#else
+  buttons.push_back({h4::TrIn(lang, "Share"), [report, lang] {
+    if (!h4::native::ShareDiagnostics(report))
+      ShowMessage("", h4::TrIn(lang, "Could not share diagnostics."));
+  }});
+#endif
+#endif
+  // Local export is also available on mobile/Mac when the native action is unavailable.
+  buttons.push_back({h4::TrIn(lang, "Export report"), [report, lang] {
+    const auto name = h4::diagnostics::Export(h4::diagnostics::player_dir, report);
+    if (name.empty()) ShowMessage("", h4::TrIn(lang, "Could not export diagnostics."));
+    else ShowMessage("", h4::TrIn(lang, "Diagnostics saved to player/{1}/report.txt", {name}));
+  }});
+  buttons.push_back({h4::TrIn(lang, "Cancel"), ShowSettings});
+  ShowMessage(h4::TrIn(lang, "Review diagnostics"), report, std::move(buttons));
+#endif
 }
 
 // The game's language `code` chosen: saved; the app starts again with it (H4_RESTART: its pack, if
@@ -978,6 +1036,7 @@ void ShowSettings() {
 #endif
     );
 #endif
+    ui.LabelButton(ui.T("Share diagnostics"), ui.T("Review"), ShowDiagnostics);
     ui.LabelButton(ui.T("Gamepad"), ui.T("Set up"), ShowGamepad);
 #if defined(H4_NATIVE_SYNC)
     ui.LabelButton(ui.T("Folders"), ui.T("Show"), ShowFolders);
@@ -1082,7 +1141,8 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
     tested = true;
     if (const char* t = std::getenv("H4_TEST_SETTINGS")) {
       const std::string p = t;
-      if (p == "gamepad") ShowGamepad();
+      if (p == "diagnostics") ShowDiagnostics();
+      else if (p == "gamepad") ShowGamepad();
       else if (p == "whatsnew") ShowWhatsNew();
 #if defined(H4_NATIVE_SYNC)
       else if (p == "folders") ShowFolders();

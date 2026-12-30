@@ -106,6 +106,7 @@ namespace h4::native {
 
 bool OpenUrl(const std::string& url) { return CallBool("h4OpenUrl", url); }
 bool RevealFolder(const std::string& path) { return CallBool("h4OpenFolder", path); }
+bool ShareDiagnostics(const std::string& report) { return CallBool("h4ShareDiagnostics", report); }
 bool HasSyncChoice() { return true; }
 bool SyncOn() {
   bool on = false;
