@@ -145,13 +145,35 @@ SyncPanel SyncPanelFor(const std::string& lang) {
   return p;
 }
 
-void DownloadApk(const std::string& url, const std::string& tag) {
-  Call("h4DownloadApk", "(Ljava/lang/String;Ljava/lang/String;)Z", [&](JNIEnv* env, jclass cls, jmethodID m) {
-    jstring u = JString(env, url), t = JString(env, tag);
-    env->CallStaticBooleanMethod(cls, m, u, t);
+std::string PendingApk() { return CallString("h4PendingApk"); }
+bool DownloadApk(const std::string& url, const std::string& tag, long long size, const std::string& digest) {
+  bool ok = false;
+  return Call("h4DownloadApk", "(Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;)Z",
+              [&](JNIEnv* env, jclass cls, jmethodID m) {
+    jstring u = JString(env, url), t = JString(env, tag), d = JString(env, digest);
+    ok = env->CallStaticBooleanMethod(cls, m, u, t, jlong(size), d);
     env->DeleteLocalRef(u);
     env->DeleteLocalRef(t);
-  });
+    env->DeleteLocalRef(d);
+  }) && ok;
+}
+static std::string ApkCall(const char* method, const std::string& tag, long long size, const std::string& digest) {
+  std::string value;
+  if (!Call(method, "(Ljava/lang/String;JLjava/lang/String;)Ljava/lang/String;", [&](JNIEnv* env, jclass cls, jmethodID m) {
+    jstring t = JString(env, tag), d = JString(env, digest);
+    auto r = static_cast<jstring>(env->CallStaticObjectMethod(cls, m, t, jlong(size), d));
+    value = Utf8(env, r);
+    if (r) env->DeleteLocalRef(r);
+    env->DeleteLocalRef(t);
+    env->DeleteLocalRef(d);
+  })) return "failed|bridge";
+  return value;
+}
+std::string ApkStatus(const std::string& tag, long long size, const std::string& digest) {
+  return ApkCall("h4ApkStatus", tag, size, digest);
+}
+std::string InstallApk(const std::string& tag, long long size, const std::string& digest) {
+  return ApkCall("h4InstallApk", tag, size, digest);
 }
 
 }  // namespace h4::native

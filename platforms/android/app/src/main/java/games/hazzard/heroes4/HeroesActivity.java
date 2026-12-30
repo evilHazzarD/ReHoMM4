@@ -190,53 +190,25 @@ public class HeroesActivity extends SDLActivity {
         return s == null ? "" : s;
     }
 
-    // The update's APK, downloaded by the system's DownloadManager into Downloads (its notification,
-    // once done, installs it). Android 13+ shows that notification only to an app allowed to post
-    // notifications: asked first (the download goes on whatever the answer is).
-    private static String pendingApkUrl, pendingApkTag;
-    private static final int NOTIFICATIONS_REQUEST = 4712;
-
-    public static boolean h4DownloadApk(final String url, final String tag) {
-        final HeroesActivity a = self();
-        if (a == null) return false;
-        if (android.os.Build.VERSION.SDK_INT >= 33 &&
-                a.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
-                        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            pendingApkUrl = url;
-            pendingApkTag = tag;
-            a.runOnUiThread(new Runnable() {
-                @Override public void run() {
-                    a.requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},
-                            NOTIFICATIONS_REQUEST);
-                }
-            });
-            return true;
-        }
-        return enqueueApk(a, url, tag);
+    // Download, verification and explicit installer handoff. No notification permission gate.
+    public static boolean h4DownloadApk(String url, String tag, long size, String digest) {
+        HeroesActivity a = self();
+        return a != null && ApkUpdater.start(a, url, tag, size, digest);
     }
 
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
-        super.onRequestPermissionsResult(requestCode, permissions, results);
-        if (requestCode != NOTIFICATIONS_REQUEST || pendingApkUrl == null) return;
-        final String url = pendingApkUrl, tag = pendingApkTag;
-        pendingApkUrl = pendingApkTag = null;
-        enqueueApk(this, url, tag);
+    public static String h4PendingApk() {
+        HeroesActivity a = self();
+        return a == null ? "" : ApkUpdater.pendingRelease(a);
     }
 
-    private static boolean enqueueApk(HeroesActivity a, String url, String tag) {
-        try {
-            android.app.DownloadManager dm = (android.app.DownloadManager) a.getSystemService(DOWNLOAD_SERVICE);
-            dm.enqueue(new android.app.DownloadManager.Request(Uri.parse(url))
-                    .setTitle("ReHoMM4 " + tag)
-                    .setMimeType("application/vnd.android.package-archive")
-                    .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                    .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS,
-                            Uri.parse(url).getLastPathSegment()));  // the release's own name for it
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
+    public static String h4ApkStatus(String tag, long size, String digest) {
+        HeroesActivity a = self();
+        return a == null ? "failed|activity" : ApkUpdater.status(a, tag, size, digest);
+    }
+
+    public static String h4InstallApk(String tag, long size, String digest) {
+        HeroesActivity a = self();
+        return a == null ? "failed" : ApkUpdater.install(a, tag, size, digest);
     }
 
     // The game again (a new language: it reads its text and fonts at start; a pack not at hand is

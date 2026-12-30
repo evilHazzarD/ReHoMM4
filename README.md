@@ -189,8 +189,13 @@ Android 10 or later, 64-bit (almost every phone and tablet since 2019).
 4. If Play Protect warns about an unknown app: **More details** → **Install anyway**.
 5. Open **Heroes IV**.
 
-**Update:** download the new `.apk` (or use ⚙ → **Check for updates** in the game; the
-notification installs it) and install it over the old one; saves are kept.
+**Update:** use ⚙ → **Check for updates** → **Download** in the game. The system downloads
+the exact arm64 APK in the background (no notification permission needed). Reopen the update
+panel to see progress or retry. Once the release size, SHA-256, package identity, version and
+signing certificate are verified, choose **Install** and confirm in Android’s installer. If
+Android asks to allow ReHoMM4 as an installation source, return and choose **Install** again.
+If verification metadata is missing, open the release and install the new APK manually.
+Install over the old app; saves are kept.
 
 **Android TV:** the same `.apk`. It shows up in the TV's launcher and is played with a gamepad
 (Xbox, PlayStation, Switch or any other Bluetooth/USB pad: the left stick moves the pointer, the
