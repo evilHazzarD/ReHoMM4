@@ -12,6 +12,9 @@ if [[ -f "$X/src/runtime/dispatch.cpp" ]]; then
   # complete reverse check succeeds, the predecessor is already incorporated.
   drag_patch="$ROOT/patches/x86recomp-zzzzzzzzzzzzzzzzzz-touch-drag.patch"
   cancel_patch="$ROOT/patches/x86recomp-zzzzzzzzzzzzzzzzzzz-touch-cancel.patch"
+  present_patch="$ROOT/patches/x86recomp-zzzzzzzzzzzzzzzzzzzzz-macos-present-cpu-filter.patch"
+  present_applied=false
+  if git -C "$X" apply --reverse --check "$present_patch" 2>/dev/null; then present_applied=true; fi
   cancel_applied=false
   if git -C "$X" apply --reverse --check "$cancel_patch" 2>/dev/null; then cancel_applied=true; fi
   drag_applied=$cancel_applied
@@ -24,7 +27,15 @@ if [[ -f "$X/src/runtime/dispatch.cpp" ]]; then
                "$ROOT"/patches/x86recomp-zzzzzzzzzzzzzzzzzz-safe-mode.patch \
                "$ROOT"/patches/x86recomp-zzzzzzzzzzzzzzzzzz-touch-drag.patch \
                "$cancel_patch" \
-               "$ROOT/patches/x86recomp-zzzzzzzzzzzzzzzzzzzz-russian-autosave-path.patch"; do
+               "$ROOT/patches/x86recomp-zzzzzzzzzzzzzzzzzzzz-russian-autosave-path.patch" \
+               "$present_patch"; do
+    # The Metal fix intentionally changes the Android-crashes patch's GPU hunk.
+    # Its reverse check proves the newer GPU transaction is installed; verify
+    # the remaining Android hunks independently rather than reapplying them.
+    if [[ $present_applied == true && $patch == *-android-crashes.patch ]]; then
+      git -C "$X" apply --reverse --check --exclude=src/runtime/gfx/gpu_device.cpp "$patch"
+      continue
+    fi
     if [[ $drag_applied == true && $patch == *-touch-controls.patch ]]; then continue; fi
     if [[ $cancel_applied == true && $patch == *-touch-drag.patch ]]; then continue; fi
     if ! git -C "$X" apply --reverse --check "$patch" 2>/dev/null; then

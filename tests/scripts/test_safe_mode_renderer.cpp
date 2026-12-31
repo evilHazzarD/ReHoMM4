@@ -41,5 +41,22 @@ int main(int argc, char** argv) {
   h4::SetRenderer("gpu");
   h4::SetRenderer("auto");
   assert(!fs::exists(root / "renderer_auto"));
-  std::cout << "PASS real renderer preference integration, manual one-launch mode and persistent confirmed recovery\n";
+  // CPU scaling is independently persisted, applied on restart, and overridden by env.
+  unsetenv("H4_CPU_FILTER");
+  h4::LoadCpuFilter(root.string());
+  assert(!h4::CpuFilterNearest() && std::string(getenv("H4_CPU_FILTER")) == "bilinear");
+  h4::SetCpuFilterNearest(true);
+  assert(h4::CpuFilterNearest() && Read(root / "cpu_filter") == "nearest");
+  assert(std::string(getenv("H4_CPU_FILTER")) == "bilinear");  // no live change
+  unsetenv("H4_CPU_FILTER");
+  h4::LoadCpuFilter(root.string());
+  assert(h4::CpuFilterNearest() && std::string(getenv("H4_CPU_FILTER")) == "nearest");
+  setenv("H4_CPU_FILTER", "bilinear", 1);
+  h4::LoadCpuFilter(root.string());
+  assert(h4::CpuFilterNearest() && std::string(getenv("H4_CPU_FILTER")) == "bilinear");
+  unsetenv("H4_CPU_FILTER");
+  Put(root / "cpu_filter", "invalid");
+  h4::LoadCpuFilter(root.string());
+  assert(!h4::CpuFilterNearest() && std::string(getenv("H4_CPU_FILTER")) == "bilinear");
+  std::cout << "PASS real renderer preference integration, CPU scaling, manual one-launch mode and persistent confirmed recovery\n";
 }

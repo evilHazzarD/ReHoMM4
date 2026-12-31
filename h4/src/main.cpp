@@ -497,6 +497,7 @@ std::string MobileSetup(bool safe_mode_requested) {
   h4::LoadLayout(data, "desktop");
 #endif
   h4::LoadFilter(data + "/filter");  // before the default below
+  h4::LoadCpuFilter(data);  // the CPU present filter, separate from the GPU choice
   h4::LoadPadConfig(data + "/gamepad.conf");
 #if defined(H4_DESKTOP_APP)
   h4::LoadWindowMode(data + "/windowed");

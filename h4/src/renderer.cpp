@@ -14,6 +14,7 @@
 #include "filter_notice.h"
 #include "runtime/hle/touch_zoom.h"
 #include "runtime/hle/touch_drag.h"
+#include "runtime/gfx/cpu_filter.h"
 #include "ui_text.h"
 
 #if defined(_WIN32)
@@ -39,6 +40,8 @@ std::string g_confirm_path;
 bool g_confirm_saved = false, g_confirm_running = false, g_confirm_override = false;
 std::string g_drag_path;
 bool g_drag_saved = false, g_drag_running = false, g_drag_override = false;
+std::string g_cpu_filter_path;
+bool g_cpu_filter_saved = false, g_cpu_filter_running = false, g_cpu_filter_override = false;
 
 
 
@@ -67,6 +70,42 @@ bool WriteWord(const std::string& path, const char* w) {
 bool AutoSoft() { return ReadWord(g_dir + "/renderer_auto") == "soft"; }
 
 }  // namespace
+
+// CPU scaling is independent of the GPU's seven-filter preference.
+void LoadCpuFilter(const std::string& data_dir) {
+  std::lock_guard<std::mutex> l(g_mu);
+  g_cpu_filter_path = data_dir + "/cpu_filter";
+  g_cpu_filter_saved = recomp::gfx::cpu_filter::Nearest(ReadWord(g_cpu_filter_path));
+  const char* existing = std::getenv("H4_CPU_FILTER");
+  g_cpu_filter_override = existing != nullptr;
+  g_cpu_filter_running = g_cpu_filter_override ? recomp::gfx::cpu_filter::Nearest(existing) : g_cpu_filter_saved;
+  if (!g_cpu_filter_override && setenv("H4_CPU_FILTER", recomp::gfx::cpu_filter::Name(g_cpu_filter_saved), 0) != 0)
+    g_cpu_filter_running = false;
+}
+
+bool CpuFilterNearest() {
+  std::lock_guard<std::mutex> l(g_mu);
+  return g_cpu_filter_saved;
+}
+
+std::string CpuFilterChoiceName(bool nearest, const std::string& lang) {
+  std::lock_guard<std::mutex> l(g_mu);
+  std::string name = TrIn(lang, nearest ? "Nearest" : "Bilinear");
+  if (g_cpu_filter_override && nearest == g_cpu_filter_running) name += " (H4_CPU_FILTER)";
+  else if (!g_cpu_filter_override && nearest == g_cpu_filter_saved && nearest != g_cpu_filter_running)
+    name = TrIn(lang, "{1} (from the next start)", {name});
+  return name;
+}
+
+void SetCpuFilterNearest(bool nearest) {
+  std::lock_guard<std::mutex> l(g_mu);
+  if (g_cpu_filter_path.empty() || nearest == g_cpu_filter_saved) return;
+  const std::string tmp = g_cpu_filter_path + ".tmp";
+  if (WriteWord(tmp, recomp::gfx::cpu_filter::Name(nearest)) && std::rename(tmp.c_str(), g_cpu_filter_path.c_str()) == 0)
+    g_cpu_filter_saved = nearest;
+  else
+    std::remove(tmp.c_str());
+}
 
 void LoadTouchZoom(const std::string& data_dir) {
   std::lock_guard<std::mutex> l(g_mu);

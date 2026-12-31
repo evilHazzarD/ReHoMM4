@@ -24,6 +24,13 @@ std::string RendererChoice();
 std::string RendererChoiceName(const std::string& choice, const std::string& lang);
 void SetRenderer(const std::string& choice);
 
+// CPU frame scaling: default bilinear, optional nearest; independent of the
+// GPU filters, applied from the next start. H4_CPU_FILTER wins over the file.
+void LoadCpuFilter(const std::string& data_dir);
+bool CpuFilterNearest();
+std::string CpuFilterChoiceName(bool nearest, const std::string& lang);
+void SetCpuFilterNearest(bool nearest);
+
 // The interface's layout (resolution.cpp's H4_LAYOUT), <player>/<file>: "1280" (1280x1024), "1024"
 // (1024x768: all of it a quarter larger) or "800" (800x600, larger still), chosen in the game's
 // Options dialog; none chosen, `fallback`: the device's ("desktop": 1280 where the screen has room,

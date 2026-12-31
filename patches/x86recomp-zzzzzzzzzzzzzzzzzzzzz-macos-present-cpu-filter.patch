@@ -1,0 +1,135 @@
+diff --git a/src/runtime/gfx/cpu_filter.h b/src/runtime/gfx/cpu_filter.h
+new file mode 100644
+index 0000000..74a4d2a
+--- /dev/null
++++ b/src/runtime/gfx/cpu_filter.h
+@@ -0,0 +1,8 @@
++#pragma once
++#include <string_view>
++
++namespace recomp::gfx::cpu_filter {
++// Preserve the old linear default. Nearest is opt-in and does not change the GPU filter.
++inline bool Nearest(std::string_view value) { return value == "nearest"; }
++inline constexpr const char* Name(bool nearest) { return nearest ? "nearest" : "bilinear"; }
++}  // namespace recomp::gfx::cpu_filter
+diff --git a/src/runtime/gfx/gpu_device.cpp b/src/runtime/gfx/gpu_device.cpp
+index 0c6cef3..f257e84 100644
+--- a/src/runtime/gfx/gpu_device.cpp
++++ b/src/runtime/gfx/gpu_device.cpp
+@@ -28,5 +28,9 @@
+ #include <cmath>
+ #include <cstdio>
++#include <cstdlib>
+ #include <cstring>
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
+ #include <deque>
+ #include <map>
+@@ -780,4 +784,14 @@ class GpuDevice final : public Device {
+
+     InitDefaults();
++#if defined(__APPLE__) && TARGET_OS_OSX
++    // Keep an opt-in legacy path for an exact same-binary A/B on Intel Macs.
++    const char* legacy = std::getenv("H4_METAL_PRESENT_LOCK");
++    const char* driver = SDL_GetGPUDeviceDriver(dev_);
++    split_drawable_wait_ = driver && std::strcmp(driver, "metal") == 0 &&
++                           !(legacy && std::strcmp(legacy, "legacy") == 0);
++    if (driver && std::strcmp(driver, "metal") == 0)
++      std::fprintf(stderr, "gfx: Metal drawable wait %s draw lock\n",
++                   split_drawable_wait_ ? "outside" : "inside (legacy)");
++#endif
+     std::fprintf(stderr, "gfx: SDL_GPU (%s)\n", SDL_GetGPUDeviceDriver(dev_));
+     return true;
+@@ -819,4 +833,8 @@ class GpuDevice final : public Device {
+
+   void ResetSwapChain(int w, int h, bool vsync) override {
++    // Mac: serialize resets with an acquired drawable through its submission.
++    // Always take the swapchain lock before mu_ when both are needed.
++    std::unique_lock<std::mutex> sc_lock(swapchain_mu_, std::defer_lock);
++    if (split_drawable_wait_) sc_lock.lock();
+     std::lock_guard<std::recursive_mutex> l(mu_);
+     Rebind();
+@@ -2589,16 +2607,34 @@ void r_color0(inout vec4 c) {
+       if (deadline > now) SDL_DelayPrecise(deadline - now);
+
++      std::unique_lock<std::mutex> sc_lock(swapchain_mu_, std::defer_lock);
++      if (split_drawable_wait_) sc_lock.lock();
+       std::unique_lock<std::recursive_mutex> l(mu_);
+       if (quit_) return;
+       now = SDL_GetTicksNS();
++      // A reset may have completed during the pacing sleep. Do not present an
++      // empty/stale pending slot in the decoupled path.
++      if (split_drawable_wait_ && (!pending_ || (next_show_ns_ && now < next_show_ns_) ||
++          (SDL_GetWindowFlags(window_) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED))))
++        continue;
+       next_show_ns_ = next_show_ns_ && now < next_show_ns_ + refresh_ns_ ? next_show_ns_ + refresh_ns_
+                                                                           : now + refresh_ns_;
++      // On macOS Metal, nextDrawable can block for several refreshes. Do not
++      // hold the shared game drawing mutex while waiting; no game texture or
++      // recording state is accessed until we reacquire it. The swapchain lock
++      // still protects ResetSwapChain for the whole acquire/submit transaction.
++      if (split_drawable_wait_) l.unlock();
+       SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(dev_);
+       if (!cmd) continue;
+       SDL_GPUTexture* sc = nullptr;
+       Uint32 sw = 0, sh = 0;
+-      if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, window_, &sc, &sw, &sh) || !sc) {
++      const bool acquired = SDL_WaitAndAcquireGPUSwapchainTexture(cmd, window_, &sc, &sw, &sh);
++      if (split_drawable_wait_) l.lock();
++      // The destructor can notify quit while the draw lock is released; a
++      // command buffer with a drawable must still be submitted, not cancelled.
++      if (quit_ || !acquired || !sc) {
+         SDL_SubmitGPUCommandBuffer(cmd);
++        if (quit_) return;
+         l.unlock();
++        if (sc_lock.owns_lock()) sc_lock.unlock();
+         SDL_Delay(1);
+         continue;
+@@ -3538,4 +3574,6 @@ void r_color0(inout vec4 c) {
+
+   std::recursive_mutex mu_;
++  std::mutex swapchain_mu_;  // macOS Metal: lifetime of a swapchain drawable, not game drawing
++  bool split_drawable_wait_ = false;  // initialized before the presenter starts
+   SDL_Window* window_;
+   SDL_GPUDevice* dev_ = nullptr;
+diff --git a/src/runtime/gfx/soft_device.cpp b/src/runtime/gfx/soft_device.cpp
+index b969502..bff44f3 100644
+--- a/src/runtime/gfx/soft_device.cpp
++++ b/src/runtime/gfx/soft_device.cpp
+@@ -9,4 +9,5 @@
+ #include <algorithm>
+ #include <cstdint>
++#include <cstdlib>
+ #include <cstring>
+ #include <map>
+@@ -15,4 +16,5 @@
+
+ #include "runtime/gfx/device.h"
++#include "runtime/gfx/cpu_filter.h"
+
+ namespace recomp::gfx {
+@@ -65,5 +67,8 @@ class SoftDevice final : public Device {
+       return false;
+     }
+-    SDL_Log("gfx: soft device on SDL_Renderer '%s'", SDL_GetRendererName(r_));
++    const char* filter = std::getenv("H4_CPU_FILTER");
++    nearest_ = cpu_filter::Nearest(filter ? filter : "");
++    SDL_Log("gfx: soft device on SDL_Renderer '%s', CPU scaling %s", SDL_GetRendererName(r_),
++            cpu_filter::Name(nearest_));
+     return true;
+   }
+@@ -366,5 +371,6 @@ class SoftDevice final : public Device {
+       frame_ = SDL_CreateTexture(r_, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, w_, h_);
+       if (!frame_) return;
+-      SDL_SetTextureScaleMode(frame_, SDL_SCALEMODE_LINEAR);
++      if (!SDL_SetTextureScaleMode(frame_, nearest_ ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR))
++        SDL_Log("gfx: CPU scaling setting failed: %s", SDL_GetError());
+       frame_w_ = w_;
+       frame_h_ = h_;
+@@ -403,4 +409,5 @@ class SoftDevice final : public Device {
+   SDL_Renderer* r_ = nullptr;
+   SDL_Texture* frame_ = nullptr;
++  bool nearest_ = false;
+   int frame_w_ = 0, frame_h_ = 0;
+   int w_ = 0, h_ = 0;
