@@ -7,6 +7,7 @@ trap 'rm -rf "$TMP"' EXIT
 (cd "$TMP"; git apply --include=src/runtime/hle/touch_confirm.h "$ROOT/patches/x86recomp-zzzzzzzzzzzzzzzzz-touch-controls.patch")
 (cd "$TMP"; git apply --include=src/runtime/hle/touch_drag.h "$ROOT/patches/x86recomp-zzzzzzzzzzzzzzzzzz-touch-drag.patch")
 (cd "$TMP"; git apply --include=src/runtime/hle/touch_drag.h "$ROOT/patches/x86recomp-zzzzzzzzzzzzzzzzzzz-touch-cancel.patch")
+(cd "$TMP"; git apply --include=src/runtime/gfx/cpu_filter.h "$ROOT/patches/x86recomp-zzzzzzzzzzzzzzzzzzzzz-macos-present-cpu-filter.patch")
 cat >"$TMP/test.cpp" <<'CPP'
 #include "runtime/hle/touch_zoom.h"
 #include "runtime/hle/touch_confirm.h"
