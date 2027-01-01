@@ -29,6 +29,9 @@ resume 008DF7DB
 name   008DF9A6 TranslatorGuardHandler
 resume 008DFA10
 
+# Models of artifacts missing from the game's own table (src/artifact_models.cpp).
+replace 0042F930 artifact_model
+
 # The screen size and wide screens (src/resolution.cpp).
 replace 008D3750 set_mode
 replace 008D2E20 screen_rect
