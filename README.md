@@ -540,10 +540,16 @@ starts with it next time (it is kept in the file `filter` in the player folder, 
 | 6 | Sharp bicubic | bicubic with extra sharpening |
 | 7 | **FSR** (the default) | AMD FidelityFX Super Resolution 1.0: the sharpest; two passes, the most work for the GPU |
 
-On a laptop on battery, Bilinear saves the most. The Switch and the browser version draw the picture
-without the GPU and have one filter, so F10 does nothing there. Start the game with the environment
-variable `H4_FILTER=<name>` (`nearest`, `bilinear`, `sharp`, `bicubic`, `lanczos`, `bicubic-sharp`,
-`fsr`) to set it regardless of what was chosen.
+On a laptop on battery, Bilinear saves the most. The GPU's `Scaling` preference and F10 are
+independent of CPU presentation. For the CPU renderer (including Switch and the browser), choose
+**⚙ → Scaling (CPU)**: **Bilinear** (the previous default) or **Nearest** for crisp, square pixels.
+This takes effect on the next launch and is saved separately in `player/cpu_filter`. Environment
+variable `H4_CPU_FILTER=nearest` or `bilinear` overrides that stored preference. Other CPU scaling
+values fall back to Bilinear; F10 does not cycle CPU filters. `H4_FILTER=<name>` (`nearest`,
+`bilinear`, `sharp`, `bicubic`, `lanczos`, `bicubic-sharp`, `fsr`) overrides the GPU preference.
+On macOS Metal, the drawable wait no longer holds the game's drawing lock while swapchain resets
+remain serialized with the actual drawable transaction. For diagnostics only, set
+`H4_METAL_PRESENT_LOCK=legacy` to compare the old locking behavior in the same build.
 
 ## Continue Game
 

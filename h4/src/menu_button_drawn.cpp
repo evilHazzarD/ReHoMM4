@@ -1181,6 +1181,14 @@ void ShowSettings() {
       });
     }
 #endif
+    {  // CPU frame scaling, from the next start; GPU filters are above.
+      ui.Dropdown("cpu-filter", std::string(ui.T("Scaling")) + " (" + ui.T("CPU") + ")",
+                  {h4::CpuFilterChoiceName(false, ui.lang()), h4::CpuFilterChoiceName(true, ui.lang())},
+                  h4::CpuFilterNearest() ? 1 : 0, [](int i) {
+                    h4::SetCpuFilterNearest(i == 1);
+                    ShowSettings();
+                  });
+    }
     ui.LabelButton(ui.lang() == "uk" ? "Сенсорне керування" : "Touch controls", ui.T("Set up"), ShowTouchControls);
     ui.Check(ui.T("Skip the intro movies (from the next start)"), h4::SkipIntro(),
              [] { h4::SetSkipIntro(!h4::SkipIntro()); });
