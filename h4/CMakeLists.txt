@@ -43,6 +43,7 @@ if(TARGET h4_lifted)
   if(H4_DEBUG_HOOKS)
     list(APPEND _h4_sources src/debug_hooks.cpp)
   endif()
+  list(APPEND _h4_sources src/artifact_models.cpp)
   # The random map generator (New Game > Scenario > Random map): a port of Tihomir Ivanov's
   # homm4-random-map-generator. Its floating point is kept to plain IEEE operations (no fused
   # multiply-add) so a seed makes the same map on every target.

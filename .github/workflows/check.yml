@@ -70,6 +70,8 @@ jobs:
           /tmp/check-save-name
           bash tools/prepare-x86recomp.sh
           bash tests/save_name/run_guest_hook.sh
+      - name: models of random artifacts
+        run: bash tests/artifact_models/run_guest_hook.sh
       - name: Russian autosave path round trip
         run: |
           work=$(mktemp -d)
